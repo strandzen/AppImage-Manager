@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- New app icon.
+
 ## 2.3.0 - 2026-11-17
 
 ### Added

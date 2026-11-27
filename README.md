@@ -1,5 +1,5 @@
 <div align="center">
-    <img width="225" height="225" src="data/sc-apps-appimagemanager.svg">
+    <img width="225" height="225" src="assets/aim-logo.png">
     <h1><b>AppImage Manager</b></h1>
 </div>
 
