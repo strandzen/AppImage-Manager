@@ -106,7 +106,8 @@ int main(int argc, char *argv[])
 
     if (isDaemon) {
         UpdateDaemon *daemon = new UpdateDaemon(&app);
-        daemon->start();
+        if (!daemon->start())
+            return 0; // another copy already runs
         return app.exec();
     }
 

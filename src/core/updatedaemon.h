@@ -35,7 +35,8 @@ class APPIMAGEMANAGER_EXPORT UpdateDaemon : public QObject, protected QDBusConte
 public:
     explicit UpdateDaemon(QObject *parent = nullptr);
     ~UpdateDaemon() override;
-    void start();
+    // False when another copy already runs (owns the D-Bus name): this one should exit.
+    bool start();
 
     // Schedule (pure, tested). frequency: 0 Never, 1 Daily, 2 Weekly, 3 Monthly, 4 Custom.
     static int intervalDays(int frequency, int customDays);

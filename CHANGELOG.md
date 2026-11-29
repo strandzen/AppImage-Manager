@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 2.3.2 - 2026-11-29
+
+### Fixed
+- Two copies of the background service could run at the same time after login (one started by the tray widget, one by the autostart entry). A second copy now notices the first and quits.
+
 ## 2.3.1 - 2026-11-29
 
 ### Changed

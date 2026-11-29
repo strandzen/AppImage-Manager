@@ -67,6 +67,14 @@
   </content_rating>
 
   <releases>
+    <release version="2.3.2" date="2026-11-29">
+      <description>
+        <p>Only one background service runs after login.</p>
+        <ul>
+          <li>Two copies of the background service could run at the same time after login; a second copy now notices the first and quits.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.3.1" date="2026-11-29">
       <description>
         <p>Fixes a freeze when opening the main window.</p>

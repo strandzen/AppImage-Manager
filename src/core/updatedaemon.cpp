@@ -252,11 +252,15 @@ UpdateDaemon::UpdateDaemon(QObject *parent)
 
 UpdateDaemon::~UpdateDaemon() = default;
 
-void UpdateDaemon::start()
+bool UpdateDaemon::start()
 {
+    // The daemon starts two ways at login (the autostart entry, and D-Bus activation when the
+    // tray widget calls it): whichever claims the name first runs, the other one leaves.
     QDBusConnection bus = QDBusConnection::sessionBus();
-    if (!bus.registerService(QStringLiteral("io.github.appimagemanager.Daemon")))
-        qCWarning(AIM_LOG) << "Failed to register D-Bus service io.github.appimagemanager.Daemon";
+    if (!bus.registerService(QStringLiteral("io.github.appimagemanager.Daemon"))) {
+        qCInfo(AIM_LOG) << "The background service already runs; this copy exits.";
+        return false;
+    }
     if (!bus.registerObject(QStringLiteral("/Daemon"), this,
                             QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals))
         qCWarning(AIM_LOG) << "Failed to register D-Bus object /Daemon";
@@ -282,6 +286,7 @@ void UpdateDaemon::start()
     updateSchedule();
     m_tick->start();
     QTimer::singleShot(kFirstTick, this, &UpdateDaemon::tick);
+    return true;
 }
 
 bool UpdateDaemon::isOnline() const
