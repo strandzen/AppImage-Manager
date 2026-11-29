@@ -2,8 +2,14 @@
 
 ## Unreleased
 
+## 2.3.1 - 2026-11-29
+
 ### Changed
 - New app icon.
+
+### Fixed
+- The main window could freeze right after opening (with Plasma's Union style): the drop box in the overview and the overview's scrollbar kept resizing each other.
+- Turning on "Show in App Menu" right after an app's old menu entry was removed could write a bare entry without the app's file types, actions and translations.
 
 ## 2.3.0 - 2026-11-17
 

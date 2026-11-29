@@ -628,7 +628,11 @@ Kirigami.Page {
                     id: dropBox
                     Layout.fillWidth: true
                     Layout.topMargin: Kirigami.Units.largeSpacing
-                    Layout.preferredHeight: Math.max(Kirigami.Units.gridUnit * 6, width * 0.75)
+                    // From the pane's full width, not the box's own: that one shrinks when the
+                    // overview's scrollbar appears, the box gets shorter, the scrollbar goes, the box
+                    // grows again... an endless layout loop that froze the app at launch (Union style).
+                    Layout.preferredHeight: Math.max(Kirigami.Units.gridUnit * 6,
+                        Math.min(overviewPane.width - Kirigami.Units.gridUnit * 3, Kirigami.Units.gridUnit * 30) * 0.75)
                     visible: AppSettings.showInstallBox
                     radius: Kirigami.Units.cornerRadius
                     color: "transparent"

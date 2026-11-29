@@ -91,7 +91,11 @@ QStringList entriesLaunching(const QString &appImagePath)
         }
         s_indexStamp = stamp;
     }
-    return s_index.values(QDir::cleanPath(appImagePath));
+    // The index follows the directory's modification time, which can miss a change made within
+    // the same tick (seen in CI): never hand out entries whose file is gone.
+    QStringList entries = s_index.values(QDir::cleanPath(appImagePath));
+    entries.removeIf([](const QString &entry) { return !QFile::exists(entry); });
+    return entries;
 }
 
 void invalidateEntryIndex()

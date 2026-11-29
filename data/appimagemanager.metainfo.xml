@@ -67,6 +67,16 @@
   </content_rating>
 
   <releases>
+    <release version="2.3.1" date="2026-11-29">
+      <description>
+        <p>Fixes a freeze when opening the main window.</p>
+        <ul>
+          <li>The main window no longer freezes right after opening with Plasma's Union style.</li>
+          <li>A new app icon.</li>
+          <li>Turning "Show in App Menu" back on right after removing an app's entry writes a complete entry again.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.3.0" date="2026-11-17">
       <description>
         <p>AppImages behave more like installed apps, and installing from catalogs works reliably.</p>
