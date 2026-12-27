@@ -6,6 +6,9 @@
 
 #include <KLocalizedString>
 
+#include <QCryptographicHash>
+#include <QFile>
+#include <QSet>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -54,7 +57,7 @@ void ReleaseChecker::check(const QString &filePath, const QString &embeddedUpdat
     m_parts = info.split(QLatin1Char('|'));
     m_filePath = filePath;
     m_fileName = QFileInfo(filePath).fileName();
-    m_currentVersion = currentVersion;
+    m_currentVersion = trackedVersion(currentVersion, source);
     m_source = source;
     const QString kind = m_parts.value(0);
 
@@ -230,13 +233,17 @@ void ReleaseChecker::checkDirect(const QUrl &url)
 bool ReleaseChecker::isNewerThanInstalled(const QString &tag) const
 {
     // Channel tags may be opaque, including several builds of the same version.
-    if (!m_source.tagPrefix.isEmpty())
-        return tag != (m_source.installedTag.isEmpty() ? m_currentVersion : m_source.installedTag);
+    if (!m_source.tagPrefix.isEmpty()) {
+        if (!m_source.installedTag.isEmpty())
+            return tag != m_source.installedTag;
+        if (!hasUsableVersion(tag) || !hasUsableVersion(m_currentVersion))
+            return tag != m_currentVersion;
+    }
     const QString remoteVer = normalizeVersion(tag);
     const QString localVer = normalizeVersion(m_currentVersion);
     if (!m_source.installedTag.isEmpty() && normalizeVersion(m_source.installedTag) == remoteVer)
         return false; // this exact release was installed by our last update
-    if (QVersionNumber::fromString(localVer).isNull())
+    if (!hasUsableVersion(m_currentVersion))
         return true;  // installed version unknown; installedTag tracks it after one update
     return isNewerVersion(remoteVer, localVer);
 }
@@ -278,7 +285,9 @@ void ReleaseChecker::finishWithTag(const QString &tag, const QString &url)
         Q_EMIT checkFinished(Result::Failed, {}, {});
         return;
     }
-    Q_EMIT checkFinished(Result::UpdateAvailable, m_source.filtersReleases() ? tag : remoteVer, url);
+    const bool keepTag = m_source.filtersReleases() || !hasUsableVersion(m_currentVersion)
+        || !m_source.installedTag.isEmpty();
+    Q_EMIT checkFinished(Result::UpdateAvailable, keepTag ? tag : remoteVer, url);
 }
 
 void ReleaseChecker::checkAtomFeed()
@@ -377,6 +386,44 @@ static QString nameKey(QString name)
             kept.append(token.toLower());
     }
     return kept.join(QLatin1Char('-'));
+}
+
+QString ReleaseChecker::matchInstalledTag(const QString &path, const QByteArray &json, const UpdateSource &source)
+{
+    if (source.type != UpdateSourceType::GitHub || source.releaseOnly)
+        return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() <= 0)
+        return {};
+    const QRegularExpression glob(QRegularExpression::wildcardToRegularExpression(source.assetPattern));
+    static const QRegularExpression sha256(QStringLiteral("^sha256:[0-9a-fA-F]{64}$"));
+    QHash<QString, QSet<QString>> tags;
+    const auto entries = QJsonDocument::fromJson(json).array();
+    for (const auto &release : filteredReleases(entries, source)) {
+        const auto tag = release.value(QLatin1String("tag_name")).toString();
+        const auto published = release.value(QLatin1String("published_at")).toString();
+        if (tag.isEmpty() || !QDateTime::fromString(published, Qt::ISODate).isValid())
+            continue;
+        const auto assets = release.value(QLatin1String("assets")).toArray();
+        for (const auto &entry : assets) {
+            const auto asset = entry.toObject();
+            const QString name = asset.value(QLatin1String("name")).toString();
+            const QString digest = asset.value(QLatin1String("digest")).toString();
+            if (!name.endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive)
+                || (!source.assetPattern.isEmpty() && (!glob.isValid() || !glob.match(name).hasMatch()))
+                || !matchesArchitecture(name, QSysInfo::currentCpuArchitecture())
+                || asset.value(QLatin1String("size")).toInteger() != file.size()
+                || !sha256.match(digest).hasMatch())
+                continue;
+            tags[digest.mid(7).toLower()].insert(tag);
+        }
+    }
+    // Avoid reading a potentially large file if no asset could possibly match.
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (tags.isEmpty() || !hash.addData(&file))
+        return {};
+    const auto matches = tags.value(QString::fromLatin1(hash.result().toHex()));
+    return matches.size() == 1 ? *matches.cbegin() : QString();
 }
 
 bool ReleaseChecker::matchesArchitecture(const QString &assetName, const QString &cpuArch)

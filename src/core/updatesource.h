@@ -22,7 +22,7 @@ struct UpdateSource {
     UpdateSourceType type = UpdateSourceType::None;
     QString value;
     bool prerelease = false;  // GitHub and Forgejo only
-    QString installedTag;     // release tag (or direct-download build marker) installed by the last update
+    QString installedTag;     // release tag (or direct-download build marker) of the installed file
     QString tagPrefix;
     QString assetPattern;
     bool releaseOnly = false;
@@ -36,6 +36,15 @@ struct UpdateSource {
 };
 
 APPIMAGEMANAGER_EXPORT UpdateSource loadUpdateSource(const QString &filePath);
+// Carry settings across a rename of the same file and retire stale tags.
+// Returns true when a cached check for this filename needs to be dropped.
+APPIMAGEMANAGER_EXPORT bool reconcileUpdateSource(const QString &filePath);
+// Explicit replacement carries the source, never the old installed tag.
+APPIMAGEMANAGER_EXPORT void replaceUpdateSource(const QString &oldPath, const QString &newPath);
+APPIMAGEMANAGER_EXPORT QString fileIdentity(const QString &filePath);
+APPIMAGEMANAGER_EXPORT bool hasUsableVersion(const QString &version);
+APPIMAGEMANAGER_EXPORT QString trackedVersion(const QString &version, const UpdateSource &source);
+
 // Saves source options. Type None clears the override. Changing the
 // source forgets installedTag, since it belonged to the old source.
 APPIMAGEMANAGER_EXPORT void saveUpdateSource(const QString &filePath, const UpdateSource &source);

@@ -16,6 +16,12 @@ Kirigami.Dialog {
     property string embedded: ""       // the AppImage's own update info
     property string embeddedLabel: ""  // e.g. "GitHub · owner/repo"
     property bool   hasOverride: false
+    property bool   canSetTag: false
+    property string filePath: ""
+    property string fileIdentity: ""
+    property int    matchRequest: 0
+    property string matchMessage: ""
+    property bool   tagEdited: false
     property string forcedType: ""     // "" = detect
 
     signal saved(bool cleared)
@@ -79,6 +85,13 @@ Kirigami.Dialog {
         prefixField.text = src.tagPrefix ?? ""
         assetField.text = src.assetPattern ?? ""
         releaseOnlyBox.checked = src.releaseOnly ?? false
+        canSetTag = src.canSetTag ?? false
+        filePath = src.filePath ?? ""
+        fileIdentity = src.fileIdentity ?? ""
+        tagField.text = isRepository ? (src.installedTag ?? "") : ""
+        tagEdited = false
+        matchRequest = 0
+        matchMessage = ""
         errorMessage.visible = false
         open()
     }
@@ -86,7 +99,9 @@ Kirigami.Dialog {
     function save() {
         const trimmed = repoField.text.trim()
         const options = { tagPrefix: prefixField.text.trim(), assetPattern: assetField.text.trim(),
-                          releaseOnly: releaseOnlyBox.checked }
+                          releaseOnly: releaseOnlyBox.checked, fileIdentity: fileIdentity }
+        if (tagEdited && tagOptions.visible)
+            options.installedTag = tagField.text.trim()
         // Unchanged built-in GitHub repo without pre-releases needs no override.
         const unchanged = trimmed === embeddedRepo && !prereleaseBox.checked && forcedType === ""
             && !options.tagPrefix && !options.assetPattern && !options.releaseOnly
@@ -99,7 +114,30 @@ Kirigami.Dialog {
         close()
     }
 
+    function clearTag() {
+        tagField.text = ""
+        tagEdited = false
+        matchRequest = 0
+        matchMessage = ""
+    }
+
+    Connections {
+        target: typeof listModel !== "undefined" ? listModel : null
+        function onInstalledTagReady(requestId, tag, error) {
+            if (requestId !== dialog.matchRequest)
+                return
+            dialog.matchRequest = 0
+            dialog.matchMessage = error
+            if (tag !== "") {
+                tagField.text = tag
+                dialog.tagEdited = true
+                dialog.matchMessage = i18n("SHA-256 matched. Save to use this tag.")
+            }
+        }
+    }
+
     onClosed: {
+        matchRequest = 0
         proxyRow = -1
         appName = ""
         embedded = ""
@@ -130,7 +168,10 @@ Kirigami.Dialog {
                 id: repoField
                 Layout.fillWidth: true
                 placeholderText: i18n("owner/repo, a repository URL, or a download URL")
-                onTextEdited: errorMessage.visible = false
+                onTextEdited: {
+                    errorMessage.visible = false
+                    dialog.clearTag()
+                }
                 onAccepted: dialog.save()
             }
 
@@ -174,6 +215,7 @@ Kirigami.Dialog {
                                 checked: dialog.forcedType === modelData
                                 onTriggered: {
                                     dialog.forcedType = modelData
+                                    dialog.clearTag()
                                     errorMessage.visible = false
                                 }
                             }
@@ -184,6 +226,7 @@ Kirigami.Dialog {
 
             Controls.CheckBox {
                 id: prereleaseBox
+                onToggled: dialog.matchRequest = 0
                 visible: dialog.isRepository
                 text: i18n("Include pre-releases")
             }
@@ -194,12 +237,14 @@ Kirigami.Dialog {
 
                 Controls.CheckBox {
                     id: releaseOnlyBox
+                    onToggled: dialog.matchRequest = 0
                     text: i18n("Release notifications only")
                 }
 
                 Controls.Label { text: i18n("Tag prefix (optional)") }
                 Controls.TextField {
                     id: prefixField
+                    onTextEdited: dialog.clearTag()
                     Layout.fillWidth: true
                     placeholderText: i18n("All tags")
                 }
@@ -210,9 +255,49 @@ Kirigami.Dialog {
                 }
                 Controls.TextField {
                     id: assetField
+                    onTextEdited: dialog.clearTag()
                     visible: !releaseOnlyBox.checked
                     Layout.fillWidth: true
                     placeholderText: i18n("For example, MyApp-*-x86_64.AppImage")
+                }
+            }
+
+            ColumnLayout {
+                id: tagOptions
+                Layout.fillWidth: true
+                visible: dialog.canSetTag && dialog.isRepository
+                    && (dialog.detected.type !== "github" || !releaseOnlyBox.checked)
+
+                Controls.Label { text: i18n("Installed release tag (optional)") }
+                RowLayout {
+                    Controls.TextField {
+                        id: tagField
+                        Layout.fillWidth: true
+                        placeholderText: i18n("For example, v1.2.0")
+                        onTextEdited: {
+                            errorMessage.visible = false
+                            dialog.tagEdited = true
+                            dialog.matchRequest = 0
+                            dialog.matchMessage = ""
+                        }
+                    }
+                    Controls.Button {
+                        visible: dialog.detected.type === "github"
+                        text: dialog.matchRequest ? i18n("Matching…") : i18n("Match File")
+                        enabled: !dialog.matchRequest
+                        onClicked: {
+                            dialog.matchMessage = ""
+                            dialog.matchRequest = listModel.findInstalledTag(dialog.filePath, repoField.text,
+                                prereleaseBox.checked, prefixField.text, assetField.text)
+                        }
+                    }
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 0
+                    wrapMode: Text.WordWrap
+                    visible: text !== ""
+                    text: dialog.matchMessage
                 }
             }
         }
@@ -221,7 +306,7 @@ Kirigami.Dialog {
             id: errorMessage
             Layout.fillWidth: true
             type: Kirigami.MessageType.Error
-            text: i18n("That cannot be used as an update source. Enter owner/repo, a repository URL, or a download URL.")
+            text: i18n("Could not save. Check the source and tag prefix, or reopen the dialog if the file changed.")
             visible: false
         }
 

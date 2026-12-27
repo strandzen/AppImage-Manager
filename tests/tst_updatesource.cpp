@@ -244,7 +244,9 @@ private Q_SLOTS:
 
     void releaseOnlyCheck()
     {
-        const QString path = QStringLiteral("Notify.AppImage");
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Notify.AppImage"));
+        QVERIFY(QFile(path).open(QIODevice::WriteOnly));
         UpdateSource source = parseUpdateSourceInput(QStringLiteral("o/r"));
         source.releaseOnly = true;
         source.tagPrefix = QStringLiteral("daily.");
@@ -393,6 +395,124 @@ private Q_SLOTS:
         QDir(QStringLiteral("/tmp/aim-test-apps")).removeRecursively();
     }
 
+    void replacementDuringDownload()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("During.AppImage"));
+        const QString update = dir.filePath(QStringLiteral("Update.AppImage"));
+        QFile current(path);
+        QVERIFY(current.open(QIODevice::WriteOnly));
+        current.write("original");
+        current.close();
+        QFile binary(update);
+        QVERIFY(binary.open(QIODevice::WriteOnly));
+        binary.write("update");
+        binary.close();
+        saveUpdateSource(path, parseUpdateSourceInput(QStringLiteral("o/r")));
+        saveInstalledTag(path, QStringLiteral("v1"));
+        QNetworkAccessManager network;
+        AppImageUpdateManager manager(&network);
+        manager.setCompletionNotifications(false);
+        QSignalSpy done(&manager, &AppImageUpdateManager::downloadFinished);
+        manager.downloadUpdate(path, QUrl::fromLocalFile(update).toString(), {}, {}, QStringLiteral("v1"));
+        QVERIFY(current.open(QIODevice::WriteOnly));
+        current.write("replacement");
+        current.close();
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!done.first().at(1).toBool());
+        QVERIFY(current.open(QIODevice::ReadOnly));
+        QCOMPARE(current.readAll(), QByteArray("replacement"));
+        current.close();
+        QVERIFY(loadUpdateSource(path).installedTag.isEmpty());
+        QVERIFY(!hasPrevious(path));
+        saveUpdateSource(path, {});
+    }
+
+    void importedTagLifetime()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto oldPath = dir.filePath(QStringLiteral("Import.AppImage"));
+        const auto renamed = dir.filePath(QStringLiteral("Renamed.AppImage"));
+        const auto replacement = dir.filePath(QStringLiteral("Replacement.AppImage"));
+        const auto write = [](const QString &path, const QByteArray &data) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(data), data.size());
+        };
+        write(oldPath, "first");
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.prerelease = true;
+        source.tagPrefix = QStringLiteral("dev-");
+        source.assetPattern = QStringLiteral("Dev-*.AppImage");
+        saveUpdateSource(oldPath, source);
+        saveInstalledTag(oldPath, QStringLiteral("dev-1"));
+        const auto tagged = loadUpdateSource(oldPath);
+        QCOMPARE(trackedVersion(QStringLiteral("Unknown"), tagged), QStringLiteral("dev-1"));
+        QCOMPARE(trackedVersion(QStringLiteral("2.0"), tagged), QStringLiteral("2.0"));
+
+        QVERIFY(QFile::copy(oldPath, replacement));
+        reconcileUpdateSource(replacement);
+        QCOMPARE(loadUpdateSource(replacement).type, UpdateSourceType::None);
+        QVERIFY(QFile::rename(oldPath, renamed));
+        reconcileUpdateSource(renamed);
+        QCOMPARE(loadUpdateSource(renamed), tagged);
+        QCOMPARE(loadUpdateSource(oldPath).type, UpdateSourceType::None);
+
+        // A different file even if its name and size are unchanged.
+        QVERIFY(QFile::rename(renamed, oldPath));
+        QVERIFY(QFile::rename(replacement, renamed));
+        QVERIFY(loadUpdateSource(renamed).installedTag.isEmpty());
+        reconcileUpdateSource(renamed);
+        QCOMPARE(loadUpdateSource(renamed), source);
+        saveInstalledTag(renamed, QStringLiteral("dev-2"));
+        replaceUpdateSource(renamed, renamed);
+        QCOMPARE(loadUpdateSource(renamed), source);
+
+        // Replacement under a new name. The destination may already have stale settings.
+        write(replacement, "other");
+        source.releaseOnly = true;
+        saveUpdateSource(renamed, source);
+        saveUpdateSource(replacement, source);
+        saveInstalledTag(replacement, QStringLiteral("stale"));
+        replaceUpdateSource(renamed, replacement);
+        QCOMPARE(loadUpdateSource(replacement), source);
+        QCOMPARE(loadUpdateSource(renamed).type, UpdateSourceType::None);
+        saveUpdateSource(replacement, {});
+    }
+
+    void githubDigest()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath(QStringLiteral("Digest.AppImage"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("abc"), 3);
+        file.close();
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("daily.");
+        source.assetPattern = QStringLiteral("Tool*.AppImage");
+        QByteArray json = mixedReleases();
+        const QByteArray digest = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        QVERIFY(ReleaseChecker::matchInstalledTag(path, json, source).isEmpty());
+        json.replace("\"https://x/new\"", QByteArray("\"https://x/new\",\"size\":3,\"digest\":\"").append(digest).append('"'));
+        QCOMPARE(ReleaseChecker::matchInstalledTag(path, json, source), QStringLiteral("daily.1"));
+        auto changed = json;
+        changed.replace("ba7816", "aa7816");
+        QVERIFY(ReleaseChecker::matchInstalledTag(path, changed, source).isEmpty());
+        changed = json;
+        changed.replace("sha256:", "md5:");
+        QVERIFY(ReleaseChecker::matchInstalledTag(path, changed, source).isEmpty());
+        changed = json;
+        changed.replace("\"size\":3", "\"size\":4");
+        QVERIFY(ReleaseChecker::matchInstalledTag(path, changed, source).isEmpty());
+        source.assetPattern = QStringLiteral("Other.AppImage");
+        QVERIFY(ReleaseChecker::matchInstalledTag(path, json, source).isEmpty());
+        source.assetPattern.clear();
+        json.replace("\"https://x/old\"", QByteArray("\"https://x/old\",\"size\":3,\"digest\":\"").append(digest).append('"'));
+        QVERIFY(ReleaseChecker::matchInstalledTag(path, json, source).isEmpty()); // two tags
+    }
+
     void previousVersion_keepAndRestore()
     {
         QTemporaryDir dir;
@@ -409,10 +529,12 @@ private Q_SLOTS:
         QVERIFY(!hasPrevious(app));
 
         // An update: the old file (renamed aside by the swap) is kept.
-        write(app, "new");
-        write(app + QStringLiteral(".bak"), "old");
+        write(app, "old");
         saveInstalledTag(app, QStringLiteral("v1"));
-        QVERIFY(keepPrevious(app, app + QStringLiteral(".bak"), QStringLiteral("1.0")));
+        const auto oldTag = loadUpdateSource(app).installedTag;
+        QVERIFY(QFile::rename(app, app + QStringLiteral(".bak")));
+        write(app, "new");
+        QVERIFY(keepPrevious(app, app + QStringLiteral(".bak"), QStringLiteral("1.0"), oldTag));
         QVERIFY(!QFile::exists(app + QStringLiteral(".bak")));
         QCOMPARE(read(previousFilePath(app)), QByteArray("old"));
         QCOMPARE(::previousVersion(app), QStringLiteral("1.0"));
@@ -428,6 +550,12 @@ private Q_SLOTS:
         QVERIFY(restorePrevious(app, QStringLiteral("1.0")));
         QCOMPARE(read(app), QByteArray("new"));
         QCOMPARE(loadUpdateSource(app).installedTag, QStringLiteral("v2"));
+
+        // A source change must not resurrect a previous repository's installed tag.
+        saveUpdateSource(app, parseUpdateSourceInput(QStringLiteral("new/repo")));
+        QVERIFY(restorePrevious(app, QStringLiteral("2.0")));
+        QVERIFY(loadUpdateSource(app).installedTag.isEmpty());
+        saveUpdateSource(app, {});
 
         forgetPrevious(app);
         saveInstalledTag(app, {});

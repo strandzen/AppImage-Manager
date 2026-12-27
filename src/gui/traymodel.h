@@ -42,6 +42,7 @@ public:
         QString name;
         QString icon;        // theme name, or a file (the AppImage's own icon, cached for the views)
         QString version;
+        QString metadataVersion;
         QString appIconId;   // for notifications
         QString updateInfo;  // embedded update info (the user's source is applied when checking)
         State   state = NotChecked;

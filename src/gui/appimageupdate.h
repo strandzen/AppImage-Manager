@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../core/checkresults.h"
+#include "../core/updatesource.h"
 #include "appimagemanager_qml_export.h"
 #include <QHash>
 #include <QObject>
@@ -85,7 +86,12 @@ private:
 
     void checkNextItem();
 
-    QHash<QString, QString> m_replacedVersion;  // file path → version being updated
+    struct InstalledFile {
+        QString version;
+        QString identity;
+        UpdateSource source;
+    };
+    QHash<QString, InstalledFile> m_replaced;
 
     QNetworkAccessManager *m_nam;
     int m_pendingChecks    = 0;

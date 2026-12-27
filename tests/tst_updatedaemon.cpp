@@ -175,6 +175,25 @@ private Q_SLOTS:
         saveUpdateSource(path, {});
     }
 
+    void trayTracksManualTag()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        const QString path = QStringLiteral("/apps/Tagged.AppImage");
+        auto row = item(path, QStringLiteral("Tagged"), QStringLiteral("Unknown"));
+        row.metadataVersion = row.version;
+        UpdateDaemon daemon;
+        auto *model = daemon.findChild<TrayModel *>();
+        QVERIFY(model);
+        model->upsert(row);
+        saveUpdateSource(path, parseUpdateSourceInput(QStringLiteral("o/r")));
+        saveInstalledTag(path, QStringLiteral("dev-9"));
+        daemon.ReloadState();
+        QCOMPARE(model->item(path)->version, QStringLiteral("dev-9"));
+        saveUpdateSource(path, {});
+        daemon.ReloadState();
+        QCOMPARE(model->item(path)->version, row.metadataVersion);
+    }
+
     void trayModel_updatesFirst()
     {
         TrayModel model;

@@ -289,11 +289,12 @@ void AppImageListModel::applyStoredResult(Item &item) const
     if (!item.metadataLoaded || item.isUpdating)
         return;
     item.updateReason.clear();
+    const auto source = loadUpdateSource(item.filePath);
+    item.info.version = trackedVersion(item.metadataVersion, source);
     if (isPinned(item.filePath)) {
         item.updateState = int(UpdateState::Pinned);
         return;
     }
-    const auto source = loadUpdateSource(item.filePath);
     if (!isSupportedUpdateInfo(effectiveUpdateInfo(item.info.updateInfo, source))) {
         item.updateState = int(UpdateState::NoSource);
         return;
@@ -316,7 +317,7 @@ void AppImageListModel::setRowState(int row, int state, const QString &reason)
     item.updateState = state;
     item.updateReason = state == int(UpdateState::Failed) ? reason : QString();
     Q_EMIT dataChanged(index(row, 0), index(row, 0),
-                       {UpdateStateRole, UpdateReasonRole, UpdateAvailableRole, UpdateVersionRole, ListSectionRole});
+                       {VersionRole, UpdateStateRole, UpdateReasonRole, UpdateAvailableRole, UpdateVersionRole, ListSectionRole});
 }
 
 void AppImageListModel::storeResults()
@@ -354,7 +355,7 @@ void AppImageListModel::reloadStoredResults()
         applyStoredResult(item);
     if (!m_items.isEmpty())
         Q_EMIT dataChanged(index(0, 0), index(m_items.size() - 1, 0),
-                           {UpdateStateRole, UpdateReasonRole, UpdateAvailableRole, UpdateVersionRole, ListSectionRole});
+                           {VersionRole, UpdateStateRole, UpdateReasonRole, UpdateAvailableRole, UpdateVersionRole, ListSectionRole});
     Q_EMIT stateSummaryChanged();
 }
 
@@ -773,6 +774,9 @@ void AppImageListModel::applyMetadata(int row, const AppImageInfo &info)
 
     Item &item          = m_items[row];
     item.info           = info;
+    if (reconcileUpdateSource(path))
+        m_results.remove(QFileInfo(path).fileName());
+    item.metadataVersion = info.version;
     item.info.originalName = QFileInfo(path).fileName();
     // Drop our own entry when the app (or its launcher) wrote one for the same AppImage.
     AppImageManager::removeDuplicateDesktopLinks(path, item.info);
@@ -863,6 +867,10 @@ QVariantMap AppImageListModel::updateSource(int row) const
         { QStringLiteral("tagPrefix"), source.tagPrefix },
         { QStringLiteral("assetPattern"), source.assetPattern },
         { QStringLiteral("releaseOnly"), source.releaseOnly },
+        { QStringLiteral("installedTag"), source.installedTag },
+        { QStringLiteral("canSetTag"), !hasUsableVersion(item.metadataVersion) },
+        { QStringLiteral("filePath"), item.filePath },
+        { QStringLiteral("fileIdentity"), fileIdentity(item.filePath) },
         { QStringLiteral("embedded"), item.info.updateInfo },
         { QStringLiteral("embeddedLabel"), describeUpdateInfo(item.info.updateInfo) },
     };
@@ -1032,6 +1040,45 @@ void AppImageListModel::checkSignature(int row)
     }));
 }
 
+int AppImageListModel::findInstalledTag(const QString &path, const QString &input, bool prerelease,
+                                         const QString &prefix, const QString &pattern)
+{
+    auto source = parseUpdateSourceInput(input, UpdateSourceType::GitHub);
+    if (findRowByPath(path) < 0 || source.type != UpdateSourceType::GitHub)
+        return 0;
+    source.prerelease = prerelease;
+    source.tagPrefix = prefix.trimmed();
+    source.assetPattern = pattern.trimmed();
+    const int id = ++m_tagRequest;
+    const QString identity = fileIdentity(path);
+    QNetworkRequest request(releaseListUrl(effectiveUpdateInfo({}, source), true));
+    request.setRawHeader("User-Agent", "AppImageManager");
+    request.setTransferTimeout(20000);
+    auto *reply = m_network->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, path, source, id, identity]() {
+        reply->deleteLater();
+        if (id != m_tagRequest)
+            return;
+        if (reply->error() != QNetworkReply::NoError) {
+            Q_EMIT installedTagReady(id, {}, ReleaseChecker::describeReplyError(reply, true));
+            return;
+        }
+        auto *watcher = new QFutureWatcher<QString>(this);
+        connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, id, path, identity]() {
+            watcher->deleteLater();
+            const QString tag = watcher->result();
+            if (id != m_tagRequest)
+                return;
+            if (tag.isEmpty() || identity.isEmpty() || identity != fileIdentity(path))
+                Q_EMIT installedTagReady(id, {}, i18n("No unique file match. Enter the installed tag manually."));
+            else
+                Q_EMIT installedTagReady(id, tag, {});
+        });
+        watcher->setFuture(QtConcurrent::run(&ReleaseChecker::matchInstalledTag, path, reply->readAll(), source));
+    });
+    return id;
+}
+
 void AppImageListModel::fetchReleaseNotes(int row)
 {
     if (row < 0 || row >= m_items.size()) return;
@@ -1110,7 +1157,20 @@ bool AppImageListModel::setUpdateSource(int row, const QString &input, const QSt
     }
 
     Item &item = m_items[row];
+    const QString id = options.value(QStringLiteral("fileIdentity")).toString();
+    if (item.isUpdating || (options.contains(QStringLiteral("fileIdentity"))
+                            && (id.isEmpty() || id != fileIdentity(item.filePath))))
+        return false;
+    const bool setTag = options.contains(QStringLiteral("installedTag")) && !source.releaseOnly
+        && !hasUsableVersion(item.metadataVersion)
+        && (source.type == UpdateSourceType::GitHub || source.type == UpdateSourceType::Forgejo
+            || (source.type == UpdateSourceType::None && item.info.updateInfo.startsWith(QLatin1String("gh-releases-zsync|"))));
+    const QString tag = options.value(QStringLiteral("installedTag")).toString().trimmed();
+    if (setTag && !tag.isEmpty() && !tag.startsWith(source.tagPrefix))
+        return false;
     saveUpdateSource(item.filePath, source);
+    if (setTag)
+        saveInstalledTag(item.filePath, tag);
     // The old result belongs to the old source: forget it (not checked yet, or no source).
     item.updateVersion.clear();
     item.updateUrl.clear();
@@ -1118,7 +1178,7 @@ bool AppImageListModel::setUpdateSource(int row, const QString &input, const QSt
     saveCheckResult(item.info.originalName, {});
     applyStoredResult(item);
     Q_EMIT dataChanged(index(row, 0), index(row, 0),
-                       {UpdateStateRole, UpdateReasonRole, UpdateAvailableRole, UpdateVersionRole, ListSectionRole});
+                       {VersionRole, UpdateStateRole, UpdateReasonRole, UpdateAvailableRole, UpdateVersionRole, ListSectionRole});
     notifyDaemon();
     return true;
 }
@@ -1136,7 +1196,7 @@ void AppImageListModel::setPinned(int row, bool pinned)
     saveCheckResult(item.info.originalName, {});
     applyStoredResult(item);
     Q_EMIT dataChanged(index(row, 0), index(row, 0),
-                       {UpdateStateRole, UpdateReasonRole, UpdateAvailableRole, UpdateVersionRole, ListSectionRole});
+                       {VersionRole, UpdateStateRole, UpdateReasonRole, UpdateAvailableRole, UpdateVersionRole, ListSectionRole});
     recountUpdates();
     notifyDaemon();
 }

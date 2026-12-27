@@ -109,6 +109,35 @@ private Q_SLOTS:
         QVERIFY(m_proxy->updateSource(0).value(QStringLiteral("tagPrefix")).toString().isEmpty());
     }
 
+    void importedTagRoundTrip()
+    {
+        const QString path = writeStub(m_tmp.path(), QStringLiteral("Imported.AppImage"), 100);
+        m_model->scan();
+        QTRY_VERIFY(!m_model->isScanning());
+        const auto initial = m_proxy->updateSource(0);
+        QVERIFY(initial.value(QStringLiteral("canSetTag")).toBool());
+        const QString tag = QStringLiteral("daily-42");
+        QVariantMap options{
+            { QStringLiteral("tagPrefix"), QStringLiteral("daily-") },
+            { QStringLiteral("installedTag"), tag },
+            { QStringLiteral("fileIdentity"), initial.value(QStringLiteral("fileIdentity")) },
+        };
+        const QString repo = QStringLiteral("o/r");
+        QVERIFY(m_proxy->setUpdateSource(0, repo, {}, false, options));
+        QCOMPARE(m_proxy->itemData(0).value(QStringLiteral("version")).toString(), tag);
+        QCOMPARE(m_proxy->updateSource(0).value(QStringLiteral("installedTag")).toString(), tag);
+        options[QStringLiteral("installedTag")] = QStringLiteral("wrong-1");
+        QVERIFY(!m_proxy->setUpdateSource(0, repo, {}, false, options));
+        QCOMPARE(m_proxy->itemData(0).value(QStringLiteral("version")).toString(), tag);
+        options[QStringLiteral("installedTag")] = QString();
+        QVERIFY(m_proxy->setUpdateSource(0, repo, {}, false, options));
+        QVERIFY(m_proxy->itemData(0).value(QStringLiteral("version")).toString() != tag);
+        QVERIFY(QFile::resize(path, 150));
+        options[QStringLiteral("installedTag")] = tag;
+        QVERIFY(!m_proxy->setUpdateSource(0, repo, {}, false, options)); // dialog for the old file
+        QVERIFY(m_proxy->setUpdateSource(0, {}, {}, false));
+    }
+
     void notificationIsNotAnUpdate()
     {
         const auto path = writeStub(m_tmp.path(), QStringLiteral("Alert.AppImage"), 100);

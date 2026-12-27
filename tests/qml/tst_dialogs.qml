@@ -32,6 +32,45 @@ TestCase {
         dlg.destroy()
     }
 
+    // Stand in for the dashboard context properties while exercising the dialog.
+    property QtObject listModel: QtObject {
+        signal installedTagReady(int requestId, string tag, string error)
+        function describeUpdateSourceInput(input, type) {
+            return { valid: !!input, type: input ? "github" : "", label: input }
+        }
+    }
+    property QtObject proxyModel: QtObject {
+        property var saved: ({})
+        function updateSource(row) {
+            return { input: "owner/repo", type: "github", canSetTag: true, fileIdentity: "test",
+                     tagPrefix: "daily-", assetPattern: "Tool*.AppImage", prerelease: true }
+        }
+        function setUpdateSource(row, value, type, prerelease, options) {
+            saved = options
+            return true
+        }
+    }
+
+    function test_updateSourceDialog_matchRequiresSave() {
+        const dlg = createTemporaryObject(updateSourceComp, root)
+        verify(dlg !== null)
+        dlg.openFor(0, "Tool")
+        tryCompare(dlg, "opened", true)
+        verify(dlg.canSetTag && dlg.isRepository)
+        dlg.matchRequest = 2
+        listModel.installedTagReady(1, "daily-stale", "")
+        verify(!dlg.tagEdited)
+        listModel.installedTagReady(2, "daily-current", "")
+        verify(dlg.tagEdited)
+        verify(!proxyModel.saved.installedTag)
+        dlg.save()
+        compare(proxyModel.saved.installedTag, "daily-current")
+        compare(proxyModel.saved.tagPrefix, "daily-")
+        compare(proxyModel.saved.assetPattern, "Tool*.AppImage")
+        compare(proxyModel.saved.fileIdentity, "test")
+        tryCompare(dlg, "opened", false)
+    }
+
     // ── EnvironmentDialog ─────────────────────────────────────────────────────
 
     Component {

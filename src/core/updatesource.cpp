@@ -1,20 +1,98 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #include "updatesource.h"
+#include "appimageinfo.h"
+#include "checkresults.h"
 
 #include <KConfigGroup>
 #include <KLocalizedString>
 #include <KSharedConfig>
 
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QUrl>
+#include <sys/stat.h>
 
 static KConfigGroup sourceGroup(const QString &filePath)
 {
     KSharedConfig::Ptr config = KSharedConfig::openConfig(QStringLiteral("appimagemanagerrc"));
     config->reparseConfiguration();
     return config->group(QStringLiteral("UpdateSources")).group(QFileInfo(filePath).fileName());
+}
+
+// A cheap change detector for local Linux files, including same-size replacements.
+// Renames and chmod leave these fields unchanged. This is not a content digest.
+QString fileIdentity(const QString &filePath)
+{
+    struct stat st {};
+    if (::stat(QFile::encodeName(filePath).constData(), &st) != 0 || !S_ISREG(st.st_mode))
+        return {};
+    return QStringLiteral("%1:%2:%3:%4:%5").arg(st.st_dev).arg(st.st_ino).arg(st.st_size)
+        .arg(st.st_mtim.tv_sec).arg(st.st_mtim.tv_nsec);
+}
+
+bool hasUsableVersion(const QString &version)
+{
+    return !QVersionNumber::fromString(normalizeVersion(version)).isNull();
+}
+
+QString trackedVersion(const QString &version, const UpdateSource &source)
+{
+    if (hasUsableVersion(version) || source.installedTag.isEmpty()
+        || source.type == UpdateSourceType::Url || source.type == UpdateSourceType::Zsync)
+        return version;
+    return source.installedTag;
+}
+
+bool reconcileUpdateSource(const QString &filePath)
+{
+    const QString id = fileIdentity(filePath);
+    if (id.isEmpty())
+        return false;
+    const QFileInfo file(filePath);
+    KConfigGroup group = sourceGroup(filePath);
+    if (!group.exists()) {
+        // Only migrate a missing sibling. A copy or a hard link is a separate app.
+        auto sources = group.parent();
+        for (const auto &name : sources.groupList()) {
+            auto old = sources.group(name);
+            if (old.readEntry("FileIdentity", QString()) != id || QFileInfo::exists(file.dir().filePath(name)))
+                continue;
+            old.copyTo(&group);
+            old.deleteGroup();
+            group.sync();
+            saveCheckResult(name, {});
+            saveCheckResult(file.fileName(), {});
+            return true;
+        }
+        return false;
+    }
+    const QString saved = group.readEntry("FileIdentity", QString());
+    if (saved == id)
+        return false;
+    if (!saved.isEmpty()) {
+        group.deleteEntry("InstalledTag");
+        saveCheckResult(file.fileName(), {});
+    }
+    group.writeEntry("FileIdentity", id);
+    group.sync();
+    return !saved.isEmpty();
+}
+
+void replaceUpdateSource(const QString &oldPath, const QString &newPath)
+{
+    const QString oldName = QFileInfo(oldPath).fileName();
+    const QString newName = QFileInfo(newPath).fileName();
+    saveCheckResult(oldName, {});
+    if (oldName != newName) {
+        saveCheckResult(newName, {});
+        saveUpdateSource(newPath, loadUpdateSource(oldPath));
+        saveUpdateSource(oldPath, {});
+    }
+    // Even if the destination previously used the very same repository.
+    saveInstalledTag(newPath, {});
 }
 
 QString updateSourceTypeName(UpdateSourceType type)
@@ -59,7 +137,9 @@ UpdateSource loadUpdateSource(const QString &filePath)
         source.assetPattern = group.readEntry("AssetPattern", QString());
         source.releaseOnly = group.readEntry("ReleaseOnly", false);
     }
-    source.installedTag = group.readEntry("InstalledTag", QString());
+    const QString id = group.readEntry("FileIdentity", QString());
+    if (id.isEmpty() || id == fileIdentity(filePath))
+        source.installedTag = group.readEntry("InstalledTag", QString());
     return source;
 }
 
@@ -68,8 +148,11 @@ void saveUpdateSource(const QString &filePath, const UpdateSource &source)
     KConfigGroup group = sourceGroup(filePath);
     const UpdateSource old = loadUpdateSource(filePath);
     if (old.type != source.type || old.value != source.value
-        || old.tagPrefix != source.tagPrefix || old.assetPattern != source.assetPattern)
+        || old.tagPrefix != source.tagPrefix || old.assetPattern != source.assetPattern) {
         group.deleteEntry("InstalledTag");
+        // A rollback can restore the file, but a tag from another channel is no longer meaningful.
+        group.config()->group(QStringLiteral("Previous")).group(QFileInfo(filePath).fileName()).deleteEntry("Tag");
+    }
     group.deleteEntry("Repo");
     if (source.filtersReleases()) {
         group.writeEntry("TagPrefix", source.tagPrefix);
@@ -84,10 +167,16 @@ void saveUpdateSource(const QString &filePath, const UpdateSource &source)
         group.deleteEntry("Type");
         group.deleteEntry("Value");
         group.deleteEntry("Prerelease");
+        if (!group.hasKey("InstalledTag"))
+            group.deleteEntry("FileIdentity");
     } else {
         group.writeEntry("Type", updateSourceTypeName(source.type));
         group.writeEntry("Value", source.value);
         group.writeEntry("Prerelease", source.prerelease);
+        const auto id = fileIdentity(filePath);
+        if (group.readEntry("FileIdentity", id) != id)
+            group.deleteEntry("InstalledTag");
+        group.writeEntry("FileIdentity", id);
     }
     group.sync();
 }
@@ -95,7 +184,16 @@ void saveUpdateSource(const QString &filePath, const UpdateSource &source)
 void saveInstalledTag(const QString &filePath, const QString &tag)
 {
     KConfigGroup group = sourceGroup(filePath);
-    group.writeEntry("InstalledTag", tag);
+    if (tag.isEmpty()) {
+        group.deleteEntry("InstalledTag");
+        if (!group.hasKey("Type") && !group.hasKey("Repo"))
+            group.deleteEntry("FileIdentity");
+        else
+            group.writeEntry("FileIdentity", fileIdentity(filePath));
+    } else {
+        group.writeEntry("InstalledTag", tag);
+        group.writeEntry("FileIdentity", fileIdentity(filePath));
+    }
     group.sync();
 }
 

@@ -19,7 +19,8 @@ APPIMAGEMANAGER_EXPORT bool hasPrevious(const QString &filePath);
 // Moves oldFile (the replaced AppImage) to the .previous folder, remembering its version
 // and the installed tag the AppImage had before the update. Returns false if it could not
 // be moved (oldFile is then left as it is).
-APPIMAGEMANAGER_EXPORT bool keepPrevious(const QString &filePath, const QString &oldFile, const QString &version);
+APPIMAGEMANAGER_EXPORT bool keepPrevious(const QString &filePath, const QString &oldFile, const QString &version,
+                                         const QString &installedTag);
 
 // Swaps the AppImage with the kept one (so restoring can be undone the same way), along
 // with their versions and installed tags. currentVersion: the version being put aside.

@@ -192,6 +192,10 @@ Open them from the menu (☰), or with Ctrl+,. The pages are listed on the left:
 
 **Release notifications only.** If an app distributes its binaries separately, enable this option for its GitHub repository in **Update Source…**. The dashboard and tray show the newest tag and a **View Release** link. The background checker announces a new tag once. Manual checks also mark it as seen. You can still filter tags and include pre-releases. The asset field is ignored and the app is excluded from downloads and **Update All**.
 
+**Identifying an imported version.** If an AppImage has no usable version, open **Update Source…** and enter the **Installed release tag** from its repository. For GitHub, **Match File** can suggest a tag by comparing the local SHA-256 with published AppImage digests from up to 100 releases. Only release metadata is requested. The file stays on your computer. Missing, ambiguous or incompatible digests leave manual entry available. Review the tag and click **Save**. Clear the field to forget it.
+
+Renaming the same file in the Applications folder keeps its source and tag. Replacing the file keeps the source but clears the tag. A managed update records the new version and **Restore Previous Version** swaps the tags with the files. Changing the repository, tag prefix or asset pattern clears the old association.
+
 **An AppImage never gets updates.** It probably doesn't say where it is released. Click ⋯ → **Update Source…** and paste its repository or download link. The line under the field shows what was detected; pick another type there if it guessed wrong.
 
 **I rebuilt with makepkg but nothing changed.** Use `makepkg -sif`, see [Arch Linux](#arch-linux). Then close AppImage Manager completely and start it again: a window that is still open just comes to the front.

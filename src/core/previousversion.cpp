@@ -41,7 +41,8 @@ QString previousVersion(const QString &filePath)
     return previousGroup(filePath).readEntry("Version", QString());
 }
 
-bool keepPrevious(const QString &filePath, const QString &oldFile, const QString &version)
+bool keepPrevious(const QString &filePath, const QString &oldFile, const QString &version,
+                  const QString &installedTag)
 {
     const QString kept = previousFilePath(filePath);
     QDir().mkpath(QFileInfo(kept).absolutePath());
@@ -50,7 +51,8 @@ bool keepPrevious(const QString &filePath, const QString &oldFile, const QString
         return false;
     KConfigGroup group = previousGroup(filePath);
     group.writeEntry("Version", version);
-    group.writeEntry("Tag", loadUpdateSource(filePath).installedTag);
+    group.writeEntry("Tag", installedTag);
+    group.writeEntry("FileIdentity", fileIdentity(kept));
     group.sync();
     return true;
 }
@@ -61,6 +63,8 @@ bool restorePrevious(const QString &filePath, const QString &currentVersion)
     const QString aside = kept + QStringLiteral(".swap");
     if (!QFileInfo::exists(kept))
         return false;
+    const QString currentTag = loadUpdateSource(filePath).installedTag;
+    const QString keptId = fileIdentity(kept);
     QFile::remove(aside);
     if (!QFile::rename(filePath, aside))
         return false;
@@ -68,12 +72,17 @@ bool restorePrevious(const QString &filePath, const QString &currentVersion)
         QFile::rename(aside, filePath);
         return false;
     }
-    QFile::rename(aside, kept);
+    if (!QFile::rename(aside, kept)) {
+        QFile::rename(filePath, kept);
+        QFile::rename(aside, filePath);
+        return false;
+    }
     makeExecutable(filePath);
 
     KConfigGroup group = previousGroup(filePath);
-    const QString keptTag = group.readEntry("Tag", QString());
-    const QString currentTag = loadUpdateSource(filePath).installedTag;
+    const QString keptTag = group.readEntry("FileIdentity", keptId) == keptId
+        ? group.readEntry("Tag", QString()) : QString();
+    group.writeEntry("FileIdentity", fileIdentity(kept));
     group.writeEntry("Version", currentVersion);
     group.writeEntry("Tag", currentTag);
     group.sync();

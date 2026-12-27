@@ -52,6 +52,10 @@ public:
     // numbers equals localFileName's wins; otherwise the pick is ambiguous and empty is returned.
     static QString pickAsset(const QJsonArray &assets, const QString &pattern,
                              const QString &localFileName, const QString &cpuArch);
+    // Blocking. Called on a worker only when the user asks to identify a local file.
+    // Empty unless GitHub publishes a matching SHA-256 for exactly one release tag.
+    static QString matchInstalledTag(const QString &path, const QByteArray &json, const UpdateSource &source);
+
     // Whether an asset name fits the given CPU architecture (QSysInfo::currentCpuArchitecture()).
     static bool matchesArchitecture(const QString &assetName, const QString &cpuArch);
     // The newest release's tag in a GitHub releases.atom feed (from the entry's link, else its

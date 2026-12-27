@@ -8,7 +8,6 @@
 #include "../core/appimagemanager.h"
 #include "../core/appimagereader.h"
 #include "../core/appsettings.h"
-#include "../core/checkresults.h"
 #include "../core/launchenvironment.h"
 #include "../core/previousversion.h"
 #include "../core/sandbox.h"
@@ -132,10 +131,11 @@ void AppImageBackend::findInstalledCopy()
             return;
         m_existingPath = copy.path;
         m_existingInfo = copy.info;
+        m_existingInfo.version = trackedVersion(copy.info.version, loadUpdateSource(copy.path));
         m_existingSameFile = QFileInfo(copy.path).fileName() == QFileInfo(m_appImagePath).fileName();
 
         const QString mine = normalizeVersion(m_info.version);
-        const QString theirs = normalizeVersion(copy.info.version);
+        const QString theirs = normalizeVersion(m_existingInfo.version);
         if (mine.isEmpty() || theirs.isEmpty())
             m_existingState = VersionUnknown;
         else if (mine == theirs)
@@ -351,17 +351,10 @@ void AppImageBackend::onInstallJobFinished(KJob *job)
 // it goes to the Trash. Returns whether it was in the app menu, so this one is too.
 bool AppImageBackend::finishReplace()
 {
-    const QString oldName = QFileInfo(m_existingPath).fileName();
-    saveCheckResult(oldName, {});  // the result was for the replaced version
-
-    if (m_existingSameFile) {
-        saveInstalledTag(m_appImagePath, {});  // belonged to the replaced build
+    replaceUpdateSource(m_existingPath, m_appImagePath);
+    if (m_existingSameFile)
         return m_oldHadLink;
-    }
 
-    const UpdateSource source = loadUpdateSource(m_existingPath);
-    saveUpdateSource(m_appImagePath, source);  // the installed tag is not carried
-    saveUpdateSource(m_existingPath, {});
     if (isPinned(m_existingPath)) {
         setPinned(m_appImagePath, true);
         setPinned(m_existingPath, false);

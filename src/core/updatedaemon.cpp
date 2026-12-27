@@ -376,7 +376,10 @@ void UpdateDaemon::applyMetadata(const QString &path, const AppImageInfo &info)
     TrayModel::Item item;
     item.path = path;
     item.name = displayNameFor(path, info);
-    item.version = normalizeVersion(info.version);
+    const bool changed = reconcileUpdateSource(path);
+    const auto source = loadUpdateSource(path);
+    item.metadataVersion = info.version;
+    item.version = normalizeVersion(trackedVersion(info.version, source));
     item.appIconId = info.appId;
     item.updateInfo = info.updateInfo;
     if (!info.appId.isEmpty() && QIcon::hasThemeIcon(info.appId)) {
@@ -394,7 +397,7 @@ void UpdateDaemon::applyMetadata(const QString &path, const AppImageInfo &info)
     }
 
     const TrayModel::Item *existing = m_model->item(path);
-    if (existing && existing->version == item.version) {
+    if (!changed && existing && existing->version == item.version) {
         // Same file version: keep what we know.
         item.state = existing->state;
         item.newVersion = existing->newVersion;
@@ -417,7 +420,6 @@ void UpdateDaemon::applyMetadata(const QString &path, const AppImageInfo &info)
             QTimer::singleShot(kReadSettle, this, &UpdateDaemon::tick);
         }
     }
-    const auto source = loadUpdateSource(path);
     if (isPinned(path))
         item.state = TrayModel::Pinned;
     else if (!isSupportedUpdateInfo(effectiveUpdateInfo(info.updateInfo, source)))
@@ -492,7 +494,7 @@ void UpdateDaemon::ReloadState()
     m_retryAt = {};
     const auto results = loadCheckResults();
     KConfigGroup announced = stateGroup(QStringLiteral("TrayAnnounced"));
-    for (const TrayModel::Item &item : QList<TrayModel::Item>(m_model->items())) {
+    for (auto item : QList<TrayModel::Item>(m_model->items())) {
         if (item.state == TrayModel::Updating)
             continue;
         // Pinned or un-pinned in the main window.
@@ -504,6 +506,13 @@ void UpdateDaemon::ReloadState()
         const QString key = QFileInfo(item.path).fileName();
         const auto it = results.constFind(key);
         const auto source = loadUpdateSource(item.path);
+        if (!item.metadataVersion.isNull()) {
+            const QString version = normalizeVersion(trackedVersion(item.metadataVersion, source));
+            if (item.version != version) {
+                item.version = version;
+                m_model->upsert(item);
+            }
+        }
         // Editing a source removes its result. Discard any old download in the tray too.
         if (it == results.cend() || it->versionAtCheck != item.version
             || (it->state == UpdateState::UpdateAvailable && source.releaseOnly)

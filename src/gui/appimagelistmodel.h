@@ -84,6 +84,7 @@ private:
         QString   filePath;
         QDateTime addedDate;
         AppImageInfo info;
+        QString metadataVersion; // before a user-supplied release tag
         QString cachedIconSource    = QStringLiteral("application-x-executable");
         QString cachedFormattedSize;
         QString cachedDisplayName;
@@ -163,6 +164,10 @@ public:
                                       const QVariantMap &options = {});
     // Live feedback for the dialog: { valid, type, label } ("Codeberg · owner/repo").
     Q_INVOKABLE QVariantMap describeUpdateSourceInput(const QString &input, const QString &type) const;
+    // Suggest an installed GitHub tag without saving anything. The request id lets
+    // the dialog ignore late replies if the source or selection changes.
+    Q_INVOKABLE int findInstalledTag(const QString &path, const QString &input, bool prerelease,
+                                    const QString &prefix, const QString &pattern);
     // Launch environment (see core/launchenvironment.h) as "KEY=value" lines.
     Q_INVOKABLE QString environment(int row) const;
     // Saves the lines and rewrites the app menu entry. Returns the invalid 1-based line numbers
@@ -193,6 +198,7 @@ private Q_SLOTS:
     void reloadStoredResults();
 
 Q_SIGNALS:
+    void installedTagReady(int requestId, const QString &tag, const QString &error);
     // notes: [{ tag, name, body (Markdown), url, date, prerelease }], newest first.
     // pageUrl: the repository's releases page. error: why it failed, in words.
     void releaseNotesReady(const QString &filePath, const QVariantList &notes, const QString &pageUrl,
@@ -207,6 +213,7 @@ Q_SIGNALS:
     void openUninstallWindow(const QString &filePath);
 
 private:
+    int m_tagRequest = 0;
     void loadMetadataForRow(int row);
     void applyMetadata(int row, const AppImageInfo &info);
     int  findRowByPath(const QString &path) const;

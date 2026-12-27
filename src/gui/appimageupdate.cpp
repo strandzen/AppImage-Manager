@@ -34,6 +34,8 @@ AppImageUpdateManager::AppImageUpdateManager(QNetworkAccessManager *nam, QObject
     : QObject(parent)
     , m_nam(nam)
 {
+    connect(this, &AppImageUpdateManager::downloadFinished, this,
+            [this](const QString &path, bool) { m_replaced.remove(path); });
     m_timeoutTimer.setSingleShot(true);
     m_timeoutTimer.setInterval(kCheckTimeoutMs);
     connect(&m_timeoutTimer, &QTimer::timeout, this, [this]() {
@@ -239,11 +241,13 @@ void AppImageUpdateManager::downloadUpdate(const QString &filePath,
                                            const QString &appIconId,
                                            const QString &currentVersion)
 {
-    if (url.isEmpty() || loadUpdateSource(filePath).releaseOnly) {
+    const auto source = loadUpdateSource(filePath);
+    const auto identity = fileIdentity(filePath);
+    if (url.isEmpty() || source.releaseOnly || identity.isEmpty()) {
         Q_EMIT downloadFinished(filePath, false);
         return;
     }
-    m_replacedVersion.insert(filePath, currentVersion);
+    m_replaced.insert(filePath, { currentVersion, identity, source });
     if (!QUrl(url).path().endsWith(QLatin1String(".zsync"), Qt::CaseInsensitive)) {
         // Direct .AppImage download (release asset without a .zsync file, or a direct URL source).
         downloadBinary(filePath, QUrl(url), {}, displayName, appIconId);
@@ -411,6 +415,14 @@ void AppImageUpdateManager::swapAndFinalizeDownload(const QString &filePath,
 {
     // Successfully downloaded — rename old → .bak before swap so it
     // can be recovered if the process is killed between the two renames.
+    const auto installed = m_replaced.take(filePath);
+    if (installed.identity != fileIdentity(filePath) || installed.source != loadUpdateSource(filePath)
+        || isPinned(filePath)) {
+        // A replacement or source edit during the download supersedes this update.
+        QFile::remove(newFile);
+        Q_EMIT downloadFinished(filePath, false);
+        return;
+    }
     const QString bakFile = filePath + QStringLiteral(".bak");
     QFile::remove(bakFile); // remove stale bak from a previous crashed update
     if (!QFile::rename(filePath, bakFile) || !QFile::rename(newFile, filePath)) {
@@ -421,7 +433,7 @@ void AppImageUpdateManager::swapAndFinalizeDownload(const QString &filePath,
         return;
     }
     // Kept for "Restore Previous Version"; if it can't be kept, it goes as before.
-    if (!keepPrevious(filePath, bakFile, m_replacedVersion.take(filePath)))
+    if (!keepPrevious(filePath, bakFile, installed.version, installed.source.installedTag))
         QFile::remove(bakFile);
 
     QFile fileObj(filePath);

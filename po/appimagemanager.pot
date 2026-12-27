@@ -1973,3 +1973,33 @@ msgid ""
 "Show the latest GitHub release and a link to it. This app is excluded from "
 "downloads and Update All."
 msgstr ""
+
+#: src/gui/appimagelistmodel.cpp:1073
+msgid "No unique file match. Enter the installed tag manually."
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:134
+msgid "SHA-256 matched. Save to use this tag."
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:271
+msgid "Installed release tag (optional)"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:276
+msgid "For example, v1.2.0"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:286
+msgid "Matching…"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:286
+msgid "Match File"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:309
+msgid ""
+"Could not save. Check the source and tag prefix, or reopen the dialog if the "
+"file changed."
+msgstr ""
