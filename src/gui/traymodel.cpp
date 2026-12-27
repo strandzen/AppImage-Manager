@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #include "traymodel.h"
+#include "../core/updatesource.h"
 
 #include <KLocalizedString>
 
@@ -51,7 +52,7 @@ void TrayModel::remove(const QString &path)
 }
 
 void TrayModel::setState(const QString &path, State state, const QString &newVersion, const QString &url,
-                         const QString &reason)
+                         const QString &reason, const QString &context)
 {
     const int r = row(path);
     if (r < 0)
@@ -60,6 +61,8 @@ void TrayModel::setState(const QString &path, State state, const QString &newVer
     item.state = state;
     item.newVersion = newVersion;
     item.url = url;
+    item.context = context;
+    item.releasePage = state == ReleaseOnly ? releasePage(loadUpdateSource(path), newVersion) : QString();
     item.reason = state == Failed ? reason : QString();
     if (state != Updating)
         item.progress = 0;

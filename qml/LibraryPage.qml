@@ -477,6 +477,7 @@ Kirigami.Page {
                                             }
                                             Controls.Label {
                                                 Layout.fillWidth: true
+                                                textFormat: Text.PlainText
                                                 text: pageRoot.rowStatus(model.version, model.updateState,
                                                                          model.updateVersion, model.olderCopyOf)
                                                 elide: Text.ElideRight
@@ -1013,6 +1014,7 @@ Kirigami.Page {
                         }
                         Controls.Label {
                             Layout.fillWidth: true
+                            textFormat: Text.PlainText
                             text: detailsGrid.updateStatus
                             wrapMode: Text.Wrap
                             color: detailsGrid.item.updateState === pageRoot.stateUpdateAvailable

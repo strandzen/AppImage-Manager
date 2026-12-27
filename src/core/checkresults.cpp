@@ -24,7 +24,7 @@ static bool isStored(UpdateState state)
 static QStringList toEntry(const CheckResult &result)
 {
     return { QString::number(static_cast<int>(result.state)), result.newVersion, result.url,
-             result.versionAtCheck, result.reason };
+             result.versionAtCheck, result.reason, result.context };
 }
 
 QHash<QString, CheckResult> loadCheckResults()
@@ -41,6 +41,7 @@ QHash<QString, CheckResult> loadCheckResults()
         result.url = entry.at(2);
         result.versionAtCheck = entry.at(3);
         result.reason = entry.value(4);
+        result.context = entry.value(5);
         if (isStored(result.state))
             results.insert(key, result);
     }
