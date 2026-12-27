@@ -420,6 +420,59 @@ private Q_SLOTS:
         QVERIFY(isNewerRelease(QStringLiteral("daily.1"), QStringLiteral("2.0"), source));
     }
 
+    void channelVersions()
+    {
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("2026-v");
+        QVERIFY(!isNewerRelease(QStringLiteral("2026-v1.2"), QStringLiteral("2.0"), source));
+        source.tagPrefix = QStringLiteral("desktop-2.");
+        QVERIFY(isNewerRelease(QStringLiteral("desktop-2.1.0"), QStringLiteral("2.0.1"), source));
+        QVERIFY(!isNewerRelease(QStringLiteral("desktop-2.5.1"), QStringLiteral("2.5.1"), source));
+        source.tagPrefix.clear();
+        source.assetPattern = QStringLiteral("Tool.AppImage");
+        QVERIFY(isNewerRelease(QStringLiteral("nightly-42"), QStringLiteral("2.0"), source));
+    }
+
+    void filteredSidecar_data()
+    {
+        QTest::addColumn<QByteArray>("control");
+        QTest::addColumn<int>("requests");
+        QTest::newRow("different build") << (QByteArray("Blocksize: 16\nLength: 16\nURL: Other-arm64.AppImage\n\n")
+                                             + QByteArray(20, 'x')) << 1;
+        QTest::newRow("control retry") << QByteArray("URL: Other-arm64.AppImage\n\n") << 2;
+        QTest::newRow("different release") << QByteArray("URL: ../v1/Tool.AppImage\n\n") << 2;
+        QTest::newRow("same release") << QByteArray("URL: Tool.AppImage\n\n") << 3;
+    }
+
+    void filteredSidecar()
+    {
+        QFETCH(QByteArray, control);
+        QFETCH(int, requests);
+        QTemporaryDir dir;
+        const auto path = dir.filePath(QStringLiteral("Tool.AppImage"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("installed");
+        file.close();
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.assetPattern = QStringLiteral("Tool.AppImage*");
+        saveUpdateSource(path, source);
+        ReleaseNetwork network;
+        network.json = control;
+        AppImageUpdateManager manager(&network);
+        QSignalSpy done(&manager, &AppImageUpdateManager::downloadFinished);
+        manager.downloadUpdate(path, QStringLiteral("https://x/v2/Tool.AppImage.zsync"), {}, {}, {},
+                               updateContext(path, source));
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!done.first().at(1).toBool()); // even the valid URL serves test control bytes
+        QCOMPARE(network.requests.size(), requests);
+        if (requests == 3)
+            QCOMPARE(network.requests.last(), QUrl(QStringLiteral("https://x/v2/Tool.AppImage")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("installed"));
+        saveUpdateSource(path, {});
+    }
+
     void fallbackAfterEdit_data()
     {
         QTest::addColumn<QByteArray>("control");
@@ -834,9 +887,58 @@ private Q_SLOTS:
         QCOMPARE(read(previousFilePath(b)), QByteArray("wrong"));
         if (ownBackup)
             QCOMPARE(read(previousFilePath(a)), QByteArray("right"));
+        const auto c = dir.filePath(QStringLiteral("New.AppImage"));
+        write(c, "replacement");
+        QVERIFY(replaceUpdateSource(b, c, fileIdentity(b)));
+        forgetPrevious(b); // even cleanup after replacement cannot orphan the backup
+        QVERIFY(QFile::remove(b));
+        write(b, "reused");
+        saveUpdateSource(b, parseUpdateSourceInput(QStringLiteral("new/project")));
+        QVERIFY(!hasPrevious(b));
+        QVERIFY(!restorePrevious(b, {}));
+        QCOMPARE(read(b), QByteArray("reused"));
+        QCOMPARE(read(previousFilePath(b)), QByteArray("wrong"));
         saveUpdateSource(b, {});
+        saveUpdateSource(c, {});
         forgetPrevious(a);
         forgetPrevious(b);
+    }
+
+    void movedAndRefilled()
+    {
+        QTemporaryDir dir;
+        const auto a = dir.filePath(QStringLiteral("A.AppImage"));
+        const auto b = dir.filePath(QStringLiteral("B.AppImage"));
+        const auto tmp = dir.filePath(QStringLiteral("hold"));
+        QVERIFY(QFile(a).open(QIODevice::WriteOnly));
+        saveUpdateSource(a, parseUpdateSourceInput(QStringLiteral("o/a")));
+        saveInstalledTag(a, QStringLiteral("v2"));
+        setPinned(a, true);
+        const auto before = fileIdentity(a);
+        QVERIFY(QFile::rename(a, b));
+        QVERIFY(QFile(a).open(QIODevice::WriteOnly));
+        QVERIFY(!replaceUpdateSource(a, b, before)); // occupant changed during copy
+        QVERIFY(reconcileUpdateSource(a)); // old-name event arrives first
+        QCOMPARE(loadUpdateSource(b).installedTag, QStringLiteral("v2"));
+        QCOMPARE(loadUpdateSource(b).value, QStringLiteral("o/a"));
+        QVERIFY(isPinned(b));
+        QCOMPARE(loadUpdateSource(a).value, QStringLiteral("o/a"));
+        QVERIFY(loadUpdateSource(a).installedTag.isEmpty());
+        setPinned(a, false);
+        saveUpdateSource(a, parseUpdateSourceInput(QStringLiteral("o/new")));
+        saveInstalledTag(a, QStringLiteral("v3"));
+        QVERIFY(QFile::rename(a, tmp));
+        QVERIFY(QFile::rename(b, a));
+        QVERIFY(QFile::rename(tmp, b));
+        QVERIFY(reconcileUpdateSource(b));
+        QCOMPARE(loadUpdateSource(b).value, QStringLiteral("o/new"));
+        QCOMPARE(loadUpdateSource(b).installedTag, QStringLiteral("v3"));
+        QCOMPARE(loadUpdateSource(a).installedTag, QStringLiteral("v2"));
+        QVERIFY(isPinned(a));
+        QVERIFY(!isPinned(b));
+        setPinned(a, false);
+        saveUpdateSource(a, {});
+        saveUpdateSource(b, {});
     }
 
     void embeddedTagChanges()

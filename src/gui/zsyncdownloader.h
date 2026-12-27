@@ -51,6 +51,8 @@ public:
     ZsyncDownloader(QNetworkAccessManager *nam, const QString &localFile, const QUrl &zsyncUrl,
                     const QString &outFile, QObject *parent = nullptr);
     void start();
+    void requireSiblingTarget() { m_requireSibling = true; }
+    static bool isSiblingTarget(const QUrl &control, const QUrl &target);
     // The owner can invalidate an offer while blocks are being matched.
     void setRequestGuard(std::function<bool()> guard) { m_canRequest = std::move(guard); }
 
@@ -72,6 +74,7 @@ private:
     void verify();
     void fail(const QString &why);
 
+    bool m_requireSibling = false;
     std::function<bool()> m_canRequest;
     QNetworkAccessManager *m_nam;
     QString m_localFile;

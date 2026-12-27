@@ -3,7 +3,8 @@
 #pragma once
 
 #include <QSet>
-#include <QString>
+#include <QHash>
+#include <QStringList>
 #include "appimagemanager_qml_export.h"
 
 // Per-AppImage update source chosen by the user, overriding (or supplying) the
@@ -40,13 +41,17 @@ APPIMAGEMANAGER_EXPORT UpdateSource loadUpdateSource(const QString &filePath);
 // Carry settings across a rename of the same file and retire stale tags.
 // Returns true when a cached check for this filename needs to be dropped.
 APPIMAGEMANAGER_EXPORT bool reconcileUpdateSource(const QString &filePath);
-// Blocking, call from a worker. One index of missing siblings per folder scan. Returns filenames whose results were retired.
+// Blocking, call from a worker. Resolve moves against a single snapshot, including swaps. Returns filenames whose results were retired.
 QSet<QString> reconcileUpdateSources(const QSet<QString> &paths);
 // Explicit replacement carries the source, never the old installed tag.
-APPIMAGEMANAGER_EXPORT void replaceUpdateSource(const QString &oldPath, const QString &newPath);
+APPIMAGEMANAGER_EXPORT bool replaceUpdateSource(const QString &oldPath, const QString &newPath,
+                                                 const QString &expectedIdentity = {});
 APPIMAGEMANAGER_EXPORT QString fileIdentity(const QString &filePath);
 APPIMAGEMANAGER_EXPORT bool hasUsableVersion(const QString &version);
 APPIMAGEMANAGER_EXPORT QString trackedVersion(const QString &version, const UpdateSource &source);
+
+// Batch validation uses one fresh configuration snapshot. Pinned items are omitted.
+QHash<QString, QString> currentUpdateContexts(const QStringList &paths);
 
 // Binds cached results and downloads to the file and source used for the check.
 APPIMAGEMANAGER_EXPORT QString updateContext(const QString &path, const UpdateSource &source);
@@ -56,6 +61,9 @@ APPIMAGEMANAGER_EXPORT QString updateContext(const QString &path, const UpdateSo
 APPIMAGEMANAGER_EXPORT void saveUpdateSource(const QString &filePath, const UpdateSource &source,
                                            const QString &embedded = {});
 APPIMAGEMANAGER_EXPORT void saveInstalledTag(const QString &filePath, const QString &tag);
+// Commit one dialog edit against the file the user originally opened.
+bool saveSourceEdit(const QString &path, const QString &identity, const UpdateSource &source,
+                    const QString &embedded, const QString *tag);
 // A web link only. Never pass it to the downloader.
 APPIMAGEMANAGER_EXPORT QString releasePage(const UpdateSource &source, const QString &tag);
 // Pinned ("Don't Update"): never checked or offered updates. [Pinned][<file name>] in appimagemanagerrc.

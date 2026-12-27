@@ -104,8 +104,11 @@ static AssetSelection filteredAsset(const QJsonArray &assets, const QString &pat
             || !ReleaseChecker::matchesArchitecture(name, arch))
             continue;
         const bool sidecar = name.endsWith(QLatin1String(".zsync"), Qt::CaseInsensitive);
-        if (sidecar)
+        if (sidecar) {
+            if (QUrl(url).fileName() != name)
+                continue;
             name.chop(6);
+        }
         if (!name.endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive))
             continue;
         if (!build.isEmpty() && build != name)

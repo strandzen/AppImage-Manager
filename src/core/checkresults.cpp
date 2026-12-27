@@ -75,24 +75,34 @@ bool markReleaseSeen(const QString &fileName, const QString &page)
 {
     // Separate from downloadable updates. The URL includes both repository and tag.
     KConfigGroup seen = stateConfig()->group(QStringLiteral("ReleaseAnnouncements"));
-    if (page.isEmpty() || seen.readEntry(fileName, QString()) == page)
+    // Remember the API window even if a release is withdrawn or replies
+    // arrive out of order. A previously stored single page reads as one entry.
+    auto pages = seen.readEntry(fileName, QStringList());
+    if (page.isEmpty() || pages.contains(page))
         return false;
-    seen.writeEntry(fileName, page);
+    pages.prepend(page);
+    seen.writeEntry(fileName, pages.mid(0, 100));
     seen.sync();
     return true;
 }
 
-void moveReleaseHistory(const QString &from, const QString &to)
+void moveReleaseHistory(const QHash<QString, QString> &moves)
 {
+    if (moves.isEmpty())
+        return;
     auto config = stateConfig();
     for (const auto &name : {QStringLiteral("ReleaseAnnouncements"), QStringLiteral("TrayAnnounced")}) {
         auto group = config->group(name);
-        const QString seen = group.readEntry(from, QString());
-        if (seen.isEmpty())
-            group.deleteEntry(to);
-        else
-            group.writeEntry(to, seen);
-        group.deleteEntry(from);
+        // Snapshot first so a swap or rename chain cannot overwrite its own input.
+        const auto entries = group.entryMap();
+        for (auto it = moves.cbegin(); it != moves.cend(); ++it)
+            group.deleteEntry(it.key());
+        for (auto it = moves.cbegin(); it != moves.cend(); ++it) {
+            if (entries.contains(it.key()))
+                group.writeEntry(it.value(), entries.value(it.key()));
+            else
+                group.deleteEntry(it.value());
+        }
     }
     config->sync();
 }

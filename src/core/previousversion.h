@@ -26,5 +26,5 @@ APPIMAGEMANAGER_EXPORT bool keepPrevious(const QString &filePath, const QString 
 // with their versions and installed tags. currentVersion: the version being put aside.
 APPIMAGEMANAGER_EXPORT bool restorePrevious(const QString &filePath, const QString &currentVersion);
 
-// Forgets the kept copy (the file itself is not touched).
+// Forget a removed backup. If the file remains, detach it from the name.
 APPIMAGEMANAGER_EXPORT void forgetPrevious(const QString &filePath);

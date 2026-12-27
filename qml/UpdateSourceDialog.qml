@@ -104,7 +104,7 @@ Kirigami.Dialog {
 
     function save() {
         const trimmed = repoField.text.trim()
-        const options = { tagPrefix: prefixField.text.trim(), assetPattern: assetField.text.trim(),
+        const options = { filePath: filePath, tagPrefix: prefixField.text.trim(), assetPattern: assetField.text.trim(),
                           releaseOnly: releaseOnlyBox.checked, fileIdentity: fileIdentity }
         if (!trimmed && embeddedRepo && canSetTag)
             options.installedTag = ""
@@ -123,7 +123,9 @@ Kirigami.Dialog {
     }
 
     function sourceKey() {
-        return JSON.stringify([repoField.text.trim(), forcedType, prefixField.text.trim(), assetField.text.trim()])
+        const parsed = listModel.describeUpdateSourceInput(repoField.text, forcedType)
+        return JSON.stringify([parsed.value ?? repoField.text.trim(), parsed.type,
+                               prefixField.text.trim(), assetField.text.trim()])
     }
 
     function cancelMatch() {
@@ -194,6 +196,7 @@ Kirigami.Dialog {
 
             Controls.TextField {
                 id: repoField
+                objectName: "sourceInput"
                 Layout.fillWidth: true
                 placeholderText: i18n("owner/repo, a repository URL, or a download URL")
                 onTextEdited: {

@@ -138,9 +138,16 @@ Kirigami.Page {
 
     Connections {
         target: proxyModel
-        function onDataChanged(topLeft, bottomRight) {
+        function onDataChanged(topLeft, bottomRight, roles) {
             if (listView.currentIndex >= topLeft.row && listView.currentIndex <= bottomRight.row) {
-                pageRoot.refreshCurrentItemAt(listView.currentIndex)
+                // Progress updates do not change source, sandbox or backup settings.
+                if (roles.length === 1 && roles[0] === AppImageListModel.UpdateProgressRole) {
+                    const index = proxyModel.index(listView.currentIndex, 0)
+                    pageRoot.currentItem = Object.assign({}, pageRoot.currentItem,
+                        { updateProgress: proxyModel.data(index, roles[0]) })
+                } else {
+                    pageRoot.refreshCurrentItemAt(listView.currentIndex)
+                }
                 // Data update (metadata loaded, update check etc.) — sync immediately, no animation
                 pageRoot.displayedItem = pageRoot.currentItem
             }
@@ -431,10 +438,17 @@ Kirigami.Page {
                                 horizontalPadding: Kirigami.Units.largeSpacing
 
                                 // Why a check failed, on hover.
-                                Controls.ToolTip.text: model.updateReason
-                                Controls.ToolTip.visible: hovered && model.updateState === pageRoot.stateFailed
-                                                          && model.updateReason !== ""
-                                Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+                                Controls.ToolTip {
+                                    visible: parent.hovered && model.updateState === pageRoot.stateFailed
+                                             && model.updateReason !== ""
+                                    delay: Kirigami.Units.toolTipDelay
+                                    text: model.updateReason
+                                    contentItem: Controls.Label {
+                                        text: model.updateReason
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
 
                                 contentItem: RowLayout {
                                     spacing: Kirigami.Units.largeSpacing

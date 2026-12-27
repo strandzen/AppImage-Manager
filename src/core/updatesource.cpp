@@ -21,6 +21,7 @@
 #include <QUrl>
 #include <sys/stat.h>
 #include <sys/vfs.h>
+#include <utility>
 
 static KConfigGroup sourceGroup(const QString &filePath)
 {
@@ -64,17 +65,27 @@ QString trackedVersion(const QString &version, const UpdateSource &source)
     return source.installedTag;
 }
 
-static void moveSettings(const QString &from, const QString &to, KConfig *config)
+static QString sourceLockPath()
 {
-    auto pins = config->group(QStringLiteral("Pinned"));
-    if (pins.readEntry(from, false))
-        pins.writeEntry(to, true);
-    else
-        pins.deleteEntry(to);
-    pins.deleteEntry(from);
-    moveReleaseHistory(from, to);
-    saveCheckResult(from, {});
-    saveCheckResult(to, {});
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    QDir().mkpath(dir);
+    return dir + QStringLiteral("/appimagemanager-sources.lock");
+}
+
+static void moveBackup(const QDir &dir, const QString &from, const QString &to, KConfig *config)
+{
+    auto previous = config->group(QStringLiteral("Previous"));
+    auto destination = previous.group(to);
+    const QString backup = previousFilePath(dir.filePath(from));
+    const QString target = previousFilePath(dir.filePath(to));
+    if (QFileInfo::exists(target)) {
+        // Includes legacy backups without an owner identity.
+        destination.writeEntry("Detached", true);
+    } else if (QFileInfo::exists(backup) && QFile::rename(backup, target)) {
+        destination.deleteGroup();
+        previous.group(from).copyTo(&destination);
+        previous.group(from).deleteGroup();
+    }
 }
 
 QSet<QString> reconcileUpdateSources(const QSet<QString> &paths)
@@ -82,96 +93,111 @@ QSet<QString> reconcileUpdateSources(const QSet<QString> &paths)
     QSet<QString> changed;
     if (paths.isEmpty())
         return changed;
-    // The daemon and dashboard can observe the same rename. Serialize the
-    // snapshot and both config writes so the second reader sees the move.
-    const QString dirName = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
-    QDir().mkpath(dirName);
-    QLockFile lock(dirName + QStringLiteral("/appimagemanager-sources.lock"));
-    if (!lock.lock())
-        return changed;
-    const auto config = KSharedConfig::openConfig(QStringLiteral("appimagemanagerrc"));
+    const QDir dir = QFileInfo(*paths.cbegin()).dir();
+    QHash<QString, QString> current;
+    for (const auto &path : paths)
+        current.insert(QFileInfo(path).fileName(), fileIdentity(path));
+
+    // A rename followed by a replacement can arrive as a single old-name
+    // event. Look for the displaced file before retiring its association.
+    auto config = KSharedConfig::openConfig(QStringLiteral("appimagemanagerrc"));
     config->reparseConfiguration();
     auto sources = config->group(QStringLiteral("UpdateSources"));
-    const QDir dir = QFileInfo(*paths.cbegin()).dir();
-    QMultiHash<QString, QString> missing;
-    for (const QString &name : sources.groupList()) {
-        if (QFileInfo(name).fileName() != name || QFileInfo::exists(dir.filePath(name)))
-            continue;
-        const QString id = sources.group(name).readEntry("FileIdentity", QString());
-        if (!id.isEmpty())
-            missing.insert(id, name);
-    }
-
-    for (const QString &path : paths) {
-        const QString id = fileIdentity(path);
-        if (id.isEmpty())
-            continue;
-        const QString name = QFileInfo(path).fileName();
-        auto group = sources.group(name);
-        const QString saved = group.readEntry("FileIdentity", QString());
-        if (saved == id)
-            continue;
-        // A unique missing sibling takes precedence over stale destination settings.
-        // A copy or a second name for a still-present file is a separate app.
-        if (missing.count(id) == 1) {
-            const QString from = missing.take(id);
-            if (QFileInfo::exists(dir.filePath(from)) || fileIdentity(path) != id)
-                continue;
-            auto old = sources.group(from);
-            group.deleteGroup();
-            old.copyTo(&group);
-            old.deleteGroup();
-            moveSettings(from, name, config.data());
-            const QString backup = previousFilePath(dir.filePath(from));
-            if (QFileInfo::exists(backup) && QFile::rename(backup, previousFilePath(path))) {
-                auto previous = config->group(QStringLiteral("Previous"));
-                auto destination = previous.group(name);
-                destination.deleteGroup();
-                previous.group(from).copyTo(&destination);
-                previous.group(from).deleteGroup();
-            } else if (QFileInfo::exists(previousFilePath(path))) {
-                // Includes legacy backups without an owner identity.
-                config->group(QStringLiteral("Previous")).group(name).writeEntry("Detached", true);
-            }
-            changed.insert(name);
-        } else if (group.exists()) {
-            if (!saved.isEmpty()) {
-                group.deleteEntry("InstalledTag");
-                saveCheckResult(name, {});
-                changed.insert(name);
-            }
-            if (group.hasKey("Type") || group.hasKey("Repo") || group.hasKey("InstalledTag"))
-                group.writeEntry("FileIdentity", id);
-            else
-                group.deleteEntry("FileIdentity");
+    bool displaced = false;
+    for (auto it = current.cbegin(); it != current.cend(); ++it) {
+        const auto saved = sources.group(it.key()).readEntry("FileIdentity", QString());
+        if (!saved.isEmpty() && saved != it.value()) {
+            displaced = true;
+            break;
         }
     }
+    if (displaced) {
+        for (const auto &name : dir.entryList(kAppImageFilters(), QDir::Files)) {
+            if (!current.contains(name))
+                current.insert(name, fileIdentity(dir.filePath(name)));
+        }
+    }
+
+    // Serialize both clients and take a fresh snapshot after the folder scan.
+    QLockFile lock(sourceLockPath());
+    if (!lock.lock())
+        return changed;
+    config->reparseConfiguration();
+    auto pins = config->group(QStringLiteral("Pinned"));
+    QMultiHash<QString, QString> owners;
+    for (const auto &name : sources.groupList()) {
+        const auto id = sources.group(name).readEntry("FileIdentity", QString());
+        if (!id.isEmpty() && QFileInfo(name).fileName() == name)
+            owners.insert(id, name);
+    }
+    QHash<QString, QString> moves;
+    QHash<QString, QMap<QString, QString>> settings;
+    QSet<QString> pinned;
+    QSet<QString> ambiguous;
+    for (auto it = current.cbegin(); it != current.cend(); ++it) {
+        const auto &id = it.value();
+        if (id.isEmpty() || owners.count(id) != 1)
+            continue;
+        const auto from = owners.value(id);
+        if (from == it.key() || fileIdentity(dir.filePath(from)) == id
+            || fileIdentity(dir.filePath(it.key())) != id)
+            continue;
+        if (moves.contains(from))
+            ambiguous.insert(from); // multiple hard links
+        moves.insert(from, it.key());
+        settings.insert(from, sources.group(from).entryMap());
+        if (pins.readEntry(from, false))
+            pinned.insert(from);
+    }
+    for (const auto &name : std::as_const(ambiguous))
+        moves.remove(name);
+    for (auto it = moves.cbegin(); it != moves.cend(); ++it) {
+        if (!QFileInfo::exists(dir.filePath(it.key()))) {
+            sources.group(it.key()).deleteGroup();
+            pins.deleteEntry(it.key());
+        }
+        changed.insert(it.key());
+        changed.insert(it.value());
+    }
+    for (auto it = moves.cbegin(); it != moves.cend(); ++it) {
+        auto destination = sources.group(it.value());
+        destination.deleteGroup();
+        const auto &entries = settings[it.key()];
+        for (auto entry = entries.cbegin(); entry != entries.cend(); ++entry)
+            destination.writeEntry(entry.key(), entry.value());
+        if (pinned.contains(it.key()))
+            pins.writeEntry(it.value(), true);
+        else
+            pins.deleteEntry(it.value());
+        moveBackup(dir, it.key(), it.value(), config.data());
+    }
+    moveReleaseHistory(moves);
+
+    // A newly occupied old name keeps its source and pin, never its old tag.
+    for (auto it = current.cbegin(); it != current.cend(); ++it) {
+        auto group = sources.group(it.key());
+        const auto saved = group.readEntry("FileIdentity", QString());
+        if (!group.exists() || it.value().isEmpty() || saved == it.value()
+            || fileIdentity(dir.filePath(it.key())) != it.value())
+            continue;
+        if (!saved.isEmpty()) {
+            group.deleteEntry("InstalledTag");
+            changed.insert(it.key());
+        }
+        if (group.hasKey("Type") || group.hasKey("Repo") || group.hasKey("InstalledTag"))
+            group.writeEntry("FileIdentity", it.value());
+        else
+            group.deleteEntry("FileIdentity");
+    }
     config->sync();
+    for (const auto &name : std::as_const(changed))
+        saveCheckResult(name, {});
     return changed;
 }
 
 bool reconcileUpdateSource(const QString &filePath)
 {
     return !reconcileUpdateSources({filePath}).isEmpty();
-}
-
-void replaceUpdateSource(const QString &oldPath, const QString &newPath)
-{
-    const QString oldName = QFileInfo(oldPath).fileName();
-    const QString newName = QFileInfo(newPath).fileName();
-    if (oldName != newName) {
-        saveUpdateSource(newPath, loadUpdateSource(oldPath));
-        auto old = sourceGroup(oldPath);
-        if (QFileInfo::exists(previousFilePath(newPath)))
-            old.config()->group(QStringLiteral("Previous")).group(newName).writeEntry("Detached", true);
-        old.deleteGroup(); // includes tag-only entries for embedded repositories
-        moveSettings(oldName, newName, old.config());
-        old.sync();
-    } else {
-        saveCheckResult(oldName, {});
-    }
-    // Even if the destination previously used the very same repository.
-    saveInstalledTag(newPath, {});
 }
 
 QString updateContext(const QString &path, const UpdateSource &source)
@@ -209,9 +235,8 @@ UpdateSourceType updateSourceTypeFromName(const QString &name)
     return UpdateSourceType::None;
 }
 
-UpdateSource loadUpdateSource(const QString &filePath)
+static UpdateSource readSource(const KConfigGroup &group, const QString &filePath)
 {
-    const KConfigGroup group = sourceGroup(filePath);
     UpdateSource source;
     source.type = updateSourceTypeFromName(group.readEntry("Type", QString()));
     source.value = group.readEntry("Value", QString());
@@ -235,7 +260,29 @@ UpdateSource loadUpdateSource(const QString &filePath)
     return source;
 }
 
-void saveUpdateSource(const QString &filePath, const UpdateSource &source, const QString &embedded)
+UpdateSource loadUpdateSource(const QString &filePath)
+{
+    return readSource(sourceGroup(filePath), filePath);
+}
+
+QHash<QString, QString> currentUpdateContexts(const QStringList &paths)
+{
+    QHash<QString, QString> contexts;
+    if (paths.isEmpty())
+        return contexts;
+    auto config = KSharedConfig::openConfig(QStringLiteral("appimagemanagerrc"));
+    config->reparseConfiguration();
+    const auto sources = config->group(QStringLiteral("UpdateSources"));
+    const auto pins = config->group(QStringLiteral("Pinned"));
+    for (const QString &path : paths) {
+        const QString name = QFileInfo(path).fileName();
+        if (!pins.readEntry(name, false))
+            contexts.insert(path, updateContext(path, readSource(sources.group(name), path)));
+    }
+    return contexts;
+}
+
+static void writeUpdateSource(const QString &filePath, const UpdateSource &source, const QString &embedded)
 {
     KConfigGroup group = sourceGroup(filePath);
     const UpdateSource old = loadUpdateSource(filePath);
@@ -281,7 +328,7 @@ void saveUpdateSource(const QString &filePath, const UpdateSource &source, const
     group.sync();
 }
 
-void saveInstalledTag(const QString &filePath, const QString &tag)
+static void writeInstalledTag(const QString &filePath, const QString &tag)
 {
     KConfigGroup group = sourceGroup(filePath);
     if (tag.isEmpty()) {
@@ -295,6 +342,63 @@ void saveInstalledTag(const QString &filePath, const QString &tag)
         group.writeEntry("FileIdentity", fileIdentity(filePath));
     }
     group.sync();
+}
+
+void saveUpdateSource(const QString &filePath, const UpdateSource &source, const QString &embedded)
+{
+    QLockFile lock(sourceLockPath());
+    if (lock.lock())
+        writeUpdateSource(filePath, source, embedded);
+}
+
+void saveInstalledTag(const QString &filePath, const QString &tag)
+{
+    QLockFile lock(sourceLockPath());
+    if (lock.lock())
+        writeInstalledTag(filePath, tag);
+}
+
+bool saveSourceEdit(const QString &path, const QString &identity, const UpdateSource &source,
+                    const QString &embedded, const QString *tag)
+{
+    QLockFile lock(sourceLockPath());
+    if (!lock.tryLock() || identity.isEmpty() || identity != fileIdentity(path))
+        return false;
+    writeUpdateSource(path, source, embedded);
+    if (tag)
+        writeInstalledTag(path, *tag);
+    return true;
+}
+
+bool replaceUpdateSource(const QString &oldPath, const QString &newPath, const QString &expectedIdentity)
+{
+    QLockFile lock(sourceLockPath());
+    if (!lock.lock() || (!expectedIdentity.isEmpty() && expectedIdentity != fileIdentity(oldPath)))
+        return false;
+    const QString oldName = QFileInfo(oldPath).fileName();
+    const QString newName = QFileInfo(newPath).fileName();
+    if (oldName != newName) {
+        writeUpdateSource(newPath, loadUpdateSource(oldPath), {});
+        auto old = sourceGroup(oldPath);
+        if (QFileInfo::exists(previousFilePath(newPath)))
+            old.config()->group(QStringLiteral("Previous")).group(newName).writeEntry("Detached", true);
+        old.deleteGroup(); // includes tag-only entries for embedded repositories
+        auto pins = old.config()->group(QStringLiteral("Pinned"));
+        if (pins.readEntry(oldName, false))
+            pins.writeEntry(newName, true);
+        else
+            pins.deleteEntry(newName);
+        pins.deleteEntry(oldName);
+        moveReleaseHistory({{oldName, newName}});
+        saveCheckResult(oldName, {});
+        saveCheckResult(newName, {});
+        old.sync();
+    } else {
+        saveCheckResult(oldName, {});
+    }
+    // Even if the destination previously used the very same repository.
+    writeInstalledTag(newPath, {});
+    return true;
 }
 
 static bool validRepoPart(const QString &part)

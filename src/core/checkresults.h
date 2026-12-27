@@ -23,12 +23,21 @@ struct CheckResult {
     QString reason;
     QString context = {}; // source and file at check time, absent in older state files
 
+    // A managed update records the release tag before embedded metadata is
+    // available. A matching context already identifies that exact installation.
+    bool matchesVersion(const QString &version) const
+    {
+        return versionAtCheck == version || (state == UpdateState::UpToDate && !context.isEmpty());
+    }
+
     bool matches(const QString &current, bool releaseOnly) const
     {
         if (state != UpdateState::Failed && (state == UpdateState::ReleaseOnly) != releaseOnly)
             return false;
-        // A legacy URL cannot be attributed to a specific source. Check again first.
-        return context.isEmpty() ? state != UpdateState::UpdateAvailable : context == current;
+        // Legacy entries cannot safely identify a download or release page.
+        if (context.isEmpty())
+            return state != UpdateState::UpdateAvailable && state != UpdateState::ReleaseOnly;
+        return context == current;
     }
 };
 
@@ -41,7 +50,7 @@ void saveCheckResult(const QString &fileName, const CheckResult &result);
 // Records the release and returns true only for a new announcement.
 bool markReleaseSeen(const QString &fileName, const QString &page);
 
-void moveReleaseHistory(const QString &from, const QString &to);
+void moveReleaseHistory(const QHash<QString, QString> &moves);
 
 QDateTime loadLastCheck();
 void saveLastCheck(const QDateTime &when);

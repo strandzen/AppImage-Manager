@@ -103,7 +103,11 @@ AppImageListModel::AppImageListModel(AppImageIconProvider *iconProvider, QObject
             });
 
     // Keep updateCount in step with every change that can add, drop or clear an update.
-    connect(this, &QAbstractItemModel::dataChanged, this, &AppImageListModel::recountUpdates);
+    connect(this, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+        if (roles.size() != 1 || roles.first() != UpdateProgressRole)
+            recountUpdates();
+    });
     connect(this, &QAbstractItemModel::rowsRemoved, this, &AppImageListModel::recountUpdates);
     connect(this, &QAbstractItemModel::modelReset,  this, &AppImageListModel::recountUpdates);
 
@@ -316,7 +320,7 @@ void AppImageListModel::applyStoredResult(Item &item) const
         return;
     }
     const auto it = m_results.constFind(item.info.originalName);
-    if (it != m_results.cend() && it->versionAtCheck == normalizeVersion(item.info.version)
+    if (it != m_results.cend() && it->matchesVersion(normalizeVersion(item.info.version))
         && it->matches(updateContext(item.filePath, source), source.releaseOnly)) {
         item.updateState = int(it->state);
         item.updateVersion = it->newVersion;
@@ -898,6 +902,7 @@ QVariantMap AppImageListModel::describeUpdateSourceInput(const QString &input, c
 {
     const UpdateSource source = parseUpdateSourceInput(input, updateSourceTypeFromName(type));
     return {
+        { QStringLiteral("value"), source.value },
         { QStringLiteral("valid"), source.type != UpdateSourceType::None },
         { QStringLiteral("type"), updateSourceTypeName(source.type) },
         { QStringLiteral("label"), describeUpdateInfo(effectiveUpdateInfo({}, source)) },
@@ -1181,6 +1186,9 @@ bool AppImageListModel::restorePrevious(int row)
 bool AppImageListModel::setUpdateSource(int row, const QString &input, const QString &type, bool prerelease,
                                          const QVariantMap &options)
 {
+    // Proxy rows may move while the dialog is open.
+    if (options.contains(QStringLiteral("filePath")))
+        row = findRowByPath(options.value(QStringLiteral("filePath")).toString());
     if (row < 0 || row >= m_items.size()) return false;
     UpdateSource source = parseUpdateSourceInput(input, updateSourceTypeFromName(type));
     if (source.type == UpdateSourceType::None && !input.trimmed().isEmpty())
@@ -1193,9 +1201,9 @@ bool AppImageListModel::setUpdateSource(int row, const QString &input, const QSt
     }
 
     Item &item = m_items[row];
-    const QString id = options.value(QStringLiteral("fileIdentity")).toString();
-    if (item.isUpdating || (options.contains(QStringLiteral("fileIdentity"))
-                            && (id.isEmpty() || id != fileIdentity(item.filePath))))
+    const QString id = options.contains(QStringLiteral("fileIdentity"))
+        ? options.value(QStringLiteral("fileIdentity")).toString() : fileIdentity(item.filePath);
+    if (item.isUpdating)
         return false;
     const bool setTag = options.contains(QStringLiteral("installedTag")) && !source.releaseOnly
         && !hasUsableVersion(item.metadataVersion)
@@ -1204,9 +1212,8 @@ bool AppImageListModel::setUpdateSource(int row, const QString &input, const QSt
     const QString tag = options.value(QStringLiteral("installedTag")).toString().trimmed();
     if (setTag && !tag.isEmpty() && !tag.startsWith(source.tagPrefix))
         return false;
-    saveUpdateSource(item.filePath, source, item.info.updateInfo);
-    if (setTag)
-        saveInstalledTag(item.filePath, tag);
+    if (!saveSourceEdit(item.filePath, id, source, item.info.updateInfo, setTag ? &tag : nullptr))
+        return false;
     // The old result belongs to the old source: forget it (not checked yet, or no source).
     item.updateVersion.clear();
     item.updateUrl.clear();

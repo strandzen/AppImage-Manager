@@ -107,6 +107,10 @@ static InstalledCopy installedCopy(const QString &dir, const QString &selfPath, 
     const QString ownName = QFileInfo(selfPath).fileName();
     InstalledCopy best;
     const QFileInfoList files = QDir(dir).entryInfoList(kAppImageFilters(), QDir::Files);
+    QSet<QString> paths;
+    for (const auto &file : files)
+        paths.insert(file.absoluteFilePath());
+    reconcileUpdateSources(paths);
     for (const QFileInfo &file : files) {
         const QString path = file.absoluteFilePath();
         if (path == QFileInfo(selfPath).absoluteFilePath())
@@ -119,9 +123,13 @@ static InstalledCopy installedCopy(const QString &dir, const QString &selfPath, 
         const bool sameApp = (!self.appId.isEmpty() && !info.appId.isEmpty())
             ? info.appId == self.appId
             : !self.appName.isEmpty() && info.appName.compare(self.appName, Qt::CaseInsensitive) == 0;
-        if (sameApp && (best.path.isEmpty()
-                        || isNewerVersion(normalizeVersion(info.version), normalizeVersion(best.info.version))))
+        if (!sameApp)
+            continue;
+        const auto version = trackedVersion(info.version, loadUpdateSource(path));
+        if (best.path.isEmpty() || isNewerVersion(normalizeVersion(version), normalizeVersion(best.info.version))) {
             best = { path, info };
+            best.info.version = version;
+        }
     }
     return best;
 }
@@ -159,10 +167,8 @@ void AppImageBackend::findInstalledCopy()
     watcher->setFuture(QtConcurrent::run([dir = AppSettings::instance()->applicationsPath(),
                                           path = m_appImagePath, info = m_info]() {
         auto copy = installedCopy(dir, path, info);
-        if (!copy.path.isEmpty()) {
+        if (!copy.path.isEmpty())
             copy.identity = fileIdentity(copy.path);
-            reconcileUpdateSource(copy.path);
-        }
         return copy;
     }));
 }
@@ -369,7 +375,12 @@ void AppImageBackend::onInstallJobFinished(KJob *job)
 // it goes to the Trash. Returns whether it was in the app menu, so this one is too.
 bool AppImageBackend::finishReplace()
 {
-    replaceUpdateSource(m_existingPath, m_appImagePath);
+    // A different-name install leaves the old path live while KIO copies.
+    // Never transfer settings from or trash an occupant that arrived meanwhile.
+    if (!replaceUpdateSource(m_existingPath, m_appImagePath, m_existingSameFile ? QString() : m_existingIdentity)) {
+        Q_EMIT errorOccurred(i18n("The new file was installed. The previous file changed, so it was left in place."));
+        return false;
+    }
     if (m_existingSameFile)
         return m_oldHadLink;
 
@@ -387,9 +398,10 @@ bool AppImageBackend::finishReplace()
     QList<QUrl> extra;
     if (hasPrevious(m_existingPath))
         extra.append(QUrl::fromLocalFile(previousFilePath(m_existingPath)));
-    forgetPrevious(m_existingPath);
     KJob *job = AppImageManager::removeItems(QUrl::fromLocalFile(m_existingPath), m_existingInfo, extra);
-    connect(job, &KJob::result, this, [this](KJob *j) {
+    connect(job, &KJob::result, this, [this, path = m_existingPath](KJob *j) {
+        if (!j->error() && !QFileInfo::exists(previousFilePath(path)))
+            forgetPrevious(path);
         if (j->error()) {
             qCWarning(AIM_LOG) << "Could not trash the replaced copy:" << j->errorString();
             Q_EMIT errorOccurred(j->errorString());

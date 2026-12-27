@@ -120,5 +120,9 @@ void forgetPrevious(const QString &filePath)
 {
     KConfigGroup group = previousGroup(filePath);
     group.deleteGroup();
+    // Removal can leave a detached file behind, or the trash job can fail.
+    // Never let the absence of metadata turn it into a trusted legacy backup.
+    if (QFileInfo::exists(previousFilePath(filePath)))
+        group.writeEntry("Detached", true);
     group.sync();
 }

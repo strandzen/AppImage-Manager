@@ -38,7 +38,7 @@ TestCase {
         function cancelTagMatch(id) { cancelled = id }
         signal installedTagReady(int requestId, string tag, string error)
         function describeUpdateSourceInput(input, type) {
-            return { valid: !!input, type: input ? "github" : "", label: input }
+            return { valid: !!input, type: input ? "github" : "", label: input, value: input.replace(/\.git$/, "") }
         }
     }
     property QtObject proxyModel: QtObject {
@@ -51,6 +51,25 @@ TestCase {
             saved = options
             return true
         }
+    }
+
+    function test_updateSourceDialog_equivalentRepository() {
+        const dlg = createTemporaryObject(updateSourceComp, root)
+        dlg.openFor(0, "Tool")
+        tryCompare(dlg, "opened", true)
+        const field = findChild(dlg.contentItem, "sourceInput")
+        const tag = findChild(dlg.contentItem, "installedTag")
+        field.forceActiveFocus()
+        field.cursorPosition = field.length
+        keyClick(Qt.Key_Period)
+        keyClick(Qt.Key_G)
+        keyClick(Qt.Key_I)
+        keyClick(Qt.Key_T)
+        compare(field.text, "owner/repo.git")
+        compare(tag.text, "daily-1")
+        dlg.save()
+        verify(!("installedTag" in proxyModel.saved))
+        tryCompare(dlg, "opened", false)
     }
 
     function test_updateSourceDialog_undoPrefix() {
