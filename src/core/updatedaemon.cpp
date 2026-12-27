@@ -570,7 +570,7 @@ void UpdateDaemon::notifyNewUpdates()
     }
     auto *n = new KNotification(QStringLiteral("updateAvailable"), KNotification::CloseOnTimeout, this);
     n->setTitle(i18np("1 update available", "%1 updates available", m_model->updateCount()));
-    n->setText(lines.join(QLatin1Char('\n')));
+    n->setText(lines.join(QLatin1Char('\n')).toHtmlEscaped());
     n->setIconName(QStringLiteral("appimagemanager"));
     auto *updateAction = n->addAction(i18n("Update All"));
     connect(updateAction, &KNotificationAction::activated, this, &UpdateDaemon::updateAll);

@@ -288,7 +288,8 @@ QString updateSourceWebUrl(const QString &updateInfo)
 
 QString releasePage(const UpdateSource &source, const QString &tag)
 {
-    if (!source.releaseOnly || source.value.isEmpty() || tag.isEmpty() || parseGitHubRepo(source.value) != source.value)
+    if (source.type != UpdateSourceType::GitHub || !source.releaseOnly || tag.isEmpty()
+        || source.value.isEmpty() || parseGitHubRepo(source.value) != source.value)
         return {};
     return QStringLiteral("https://github.com/%1/releases/tag/%2")
         .arg(source.value, QString::fromLatin1(QUrl::toPercentEncoding(tag)));

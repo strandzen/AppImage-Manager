@@ -235,6 +235,7 @@ private:
     static QString addedGroup(const QDateTime &added);
 
     AppImageIconProvider  *m_iconProvider;
+    quint64 m_notesRequest = 0;
     QNetworkAccessManager *m_network;
     AppImageUpdateManager *m_updateManager;
     DownloadWatcher       *m_downloadWatcher;

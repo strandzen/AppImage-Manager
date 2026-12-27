@@ -187,7 +187,8 @@ AppImageListModel::AppImageListModel(AppImageIconProvider *iconProvider, QObject
                     item.updateState     = int(UpdateState::UpToDate);
                     item.updateReason.clear();
                     item.updateProgress  = 0;
-                    const CheckResult result{ UpdateState::UpToDate, {}, {}, installed, {} };
+                    const CheckResult result{ UpdateState::UpToDate, {}, {}, installed, {},
+                                              updateContext(filePath, loadUpdateSource(filePath)) };
                     m_results.insert(item.info.originalName, result);
                     saveCheckResult(item.info.originalName, result);
                     notifyDaemon();
@@ -1049,6 +1050,7 @@ void AppImageListModel::checkSignature(int row)
 
 void AppImageListModel::fetchReleaseNotes(int row)
 {
+    const auto requestId = ++m_notesRequest;
     if (row < 0 || row >= m_items.size()) return;
     const Item &item = m_items.at(row);
     const QString path = item.filePath;
@@ -1066,8 +1068,15 @@ void AppImageListModel::fetchReleaseNotes(int row)
     request.setTransferTimeout(20000);
     QNetworkReply *reply = m_network->get(request);
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, path, page, version = item.info.version, source]() {
+            [this, reply, path, page, version = item.info.version, source,
+             requestId, context = updateContext(path, source)]() {
         reply->deleteLater();
+        if (requestId != m_notesRequest)
+            return;
+        if (context.isEmpty() || context != updateContext(path, loadUpdateSource(path))) {
+            Q_EMIT releaseNotesReady(path, {}, {}, i18n("The update source or file changed. Reopen the release notes."));
+            return;
+        }
         if (reply->error() != QNetworkReply::NoError) {
             Q_EMIT releaseNotesReady(path, {}, page, ReleaseChecker::describeReplyError(reply, true));
             return;
@@ -1161,7 +1170,7 @@ void AppImageListModel::downloadUpdate(int row)
 {
     if (row < 0 || row >= m_items.size()) return;
     Item &item = m_items[row];
-    if (!hasUpdate(item) || item.updateUrl.isEmpty() || item.isUpdating || loadUpdateSource(item.filePath).releaseOnly)
+    if (!hasUpdate(item) || item.updateUrl.isEmpty() || item.isUpdating)
         return;
 
     item.isUpdating     = true;

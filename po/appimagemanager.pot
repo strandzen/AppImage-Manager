@@ -1909,48 +1909,48 @@ msgid ""
 "It starts when you log in. To start it now, run: appimagemanager --daemon"
 msgstr ""
 
-#: src/core/releasechecker.cpp:142
+#: src/core/releasechecker.cpp:177
 msgid "No matching asset for %1 in release %2 on this computer"
 msgstr ""
 
-#: qml/UpdateSourceDialog.qml:193
+#: qml/UpdateSourceDialog.qml:200
 msgid "Tag prefix (optional)"
 msgstr ""
 
-#: qml/UpdateSourceDialog.qml:197
+#: qml/UpdateSourceDialog.qml:204
 msgid "All tags"
 msgstr ""
 
-#: qml/UpdateSourceDialog.qml:200
+#: qml/UpdateSourceDialog.qml:209
 msgid "Asset filename or glob (optional)"
 msgstr ""
 
-#: qml/UpdateSourceDialog.qml:204
+#: qml/UpdateSourceDialog.qml:215
 msgid "For example, MyApp-*-x86_64.AppImage"
 msgstr ""
 
-#: qml/UpdateSourceDialog.qml:224
+#: qml/UpdateSourceDialog.qml:237
 msgid ""
 "The filename must match exactly, including case. Use * for any text or ? for "
 "one character. A missing match fails the check."
 msgstr ""
 
-#: src/core/updatedaemon.cpp:538
+#: src/core/updatedaemon.cpp:544
 msgid "New GitHub release for %1"
 msgstr ""
 
-#: src/core/updatedaemon.cpp:541 qml/LibraryPage.qml:1028
-#: qml/TrayWindow.qml:194 data/plasmoid/contents/ui/main.qml:374
+#: src/core/updatedaemon.cpp:547 qml/LibraryPage.qml:1030
+#: qml/TrayWindow.qml:209 data/plasmoid/contents/ui/main.qml:375
 msgid "View Release"
 msgstr ""
 
-#: src/gui/appimagelistmodel.cpp:520
+#: src/gui/appimagelistmodel.cpp:536
 msgctxt "list section"
 msgid "Release alerts only"
 msgstr ""
 
-#: qml/LibraryPage.qml:40 qml/LibraryPage.qml:965 qml/TrayWindow.qml:180
-#: data/plasmoid/contents/ui/main.qml:359
+#: qml/LibraryPage.qml:40 qml/LibraryPage.qml:966 qml/TrayWindow.qml:195
+#: data/plasmoid/contents/ui/main.qml:360
 msgid "GitHub %1 · Release alerts only"
 msgstr ""
 
@@ -1972,4 +1972,12 @@ msgstr ""
 msgid ""
 "Show the latest GitHub release and a link to it. This app is excluded from "
 "downloads and Update All."
+msgstr ""
+
+#: src/core/releasechecker.cpp:173
+msgid "Multiple AppImages match release %1. Narrow the asset filename or glob."
+msgstr ""
+
+#: src/gui/appimagelistmodel.cpp:1077
+msgid "The update source or file changed. Reopen the release notes."
 msgstr ""
