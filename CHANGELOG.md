@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Choose a GitHub release channel and an exact AppImage filename or glob in Update Source.
+
 ## 2.3.2 - 2026-11-29
 
 ### Fixed

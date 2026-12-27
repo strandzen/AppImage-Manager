@@ -71,7 +71,7 @@ void AppImageUpdateManager::checkForUpdates(const QList<CheckItem> &items)
 
     ++m_batch;
     m_pendingChecks   = m_checkQueue.size();
-    m_updatesFound    = 0;
+    m_offers.clear();
     m_networkFailures = 0;
     Q_EMIT checkingChanged();
 
@@ -91,7 +91,7 @@ void AppImageUpdateManager::checkNextItem()
         // Avoid recursive dispatch if many queued files changed together.
         QTimer::singleShot(0, this, [this, batch = m_batch]() {
             if (batch == m_batch)
-                finishOneCheck(false);
+                finishOneCheck();
         });
         return;
     }
@@ -108,7 +108,7 @@ void AppImageUpdateManager::checkNextItem()
             if (batch != m_batch)
                 return;
             if (updateContext(filePath, loadUpdateSource(filePath)) != context || isPinned(filePath)) {
-                finishOneCheck(false); // the result belongs to the old source
+                finishOneCheck(); // the result belongs to the old source
                 return;
             }
             const bool networkFailed = (result == ReleaseChecker::Result::NetworkFailed);
@@ -129,16 +129,17 @@ void AppImageUpdateManager::checkNextItem()
                 checked.reason = checker->errorText();
                 break;
             }
+            if (checked.state == UpdateState::UpdateAvailable)
+                m_offers.insert(filePath, context);
             Q_EMIT itemChecked(filePath, checked);
-            finishOneCheck(result == ReleaseChecker::Result::UpdateAvailable,
-                           networkFailed);
+            finishOneCheck(networkFailed);
         });
         checker->check(filePath, item.updateInfo, item.currentVersion);
 
     } else if (item.updateInfo.startsWith(QLatin1String("zsync|"))) {
         checkZsyncItem(item, batch);
     } else {
-        finishOneCheck(false); // source cleared while queued
+        finishOneCheck(); // source cleared while queued
     }
 }
 
@@ -157,7 +158,7 @@ void AppImageUpdateManager::checkZsyncItem(const CheckItem &item, quint64 batch)
         if (batch != m_batch)
             return;
         if (updateContext(filePath, loadUpdateSource(filePath)) != context || isPinned(filePath)) {
-            finishOneCheck(false);
+            finishOneCheck();
             return;
         }
 
@@ -165,7 +166,7 @@ void AppImageUpdateManager::checkZsyncItem(const CheckItem &item, quint64 batch)
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const QString reason = status == 404 ? i18n("The zsync file was not found") : reply->errorString();
             Q_EMIT itemChecked(filePath, { UpdateState::Failed, {}, {}, {}, reason, context });
-            finishOneCheck(false, true);
+            finishOneCheck(true);
             return;
         }
 
@@ -180,8 +181,9 @@ void AppImageUpdateManager::checkZsyncItem(const CheckItem &item, quint64 batch)
 
         if (remoteSha1.isEmpty()) {
             const QString ver = i18n("New version available");
+            m_offers.insert(filePath, context);
             Q_EMIT itemChecked(filePath, { UpdateState::UpdateAvailable, ver, zsyncUrl, {}, {}, context });
-            finishOneCheck(true);
+            finishOneCheck();
             return;
         }
 
@@ -192,17 +194,18 @@ void AppImageUpdateManager::checkZsyncItem(const CheckItem &item, quint64 batch)
             if (batch != m_batch)
                 return;
             if (updateContext(filePath, loadUpdateSource(filePath)) != context || isPinned(filePath)) {
-                finishOneCheck(false);
+                finishOneCheck();
                 return;
             }
             const QString localSha1 = watcher->result();
             if (localSha1 == remoteSha1) {
                 Q_EMIT itemChecked(filePath, { UpdateState::UpToDate, {}, {}, {}, {}, context });
-                finishOneCheck(false);
+                finishOneCheck();
             } else {
                 const QString ver = remoteSha1.left(8);
+                m_offers.insert(filePath, context);
                 Q_EMIT itemChecked(filePath, { UpdateState::UpdateAvailable, ver, zsyncUrl, {}, {}, context });
-                finishOneCheck(true);
+                finishOneCheck();
             }
         });
 
@@ -227,15 +230,20 @@ QString AppImageUpdateManager::calculateFileSha1(const QString &filePath)
     return QString();
 }
 
-void AppImageUpdateManager::finishOneCheck(bool foundUpdate, bool networkFailed)
+void AppImageUpdateManager::finishOneCheck(bool networkFailed)
 {
-    if (foundUpdate)    ++m_updatesFound;
     if (networkFailed)  ++m_networkFailures;
     Q_EMIT checkProgress(m_checkTotal - m_pendingChecks + 1, m_checkTotal);
     if (--m_pendingChecks == 0) {
         m_timeoutTimer.stop();
+        // A source can change after its check finishes but before the batch ends.
+        int found = 0;
+        for (auto it = m_offers.cbegin(); it != m_offers.cend(); ++it) {
+            if (it.value() == updateContext(it.key(), loadUpdateSource(it.key())) && !isPinned(it.key()))
+                ++found;
+        }
         Q_EMIT checkingChanged();
-        Q_EMIT checkFinished(m_updatesFound, m_networkFailures);
+        Q_EMIT checkFinished(found, m_networkFailures);
     } else {
         m_timeoutTimer.start(); // progress: the watchdog starts over
         checkNextItem();        // keeps kMaxParallelChecks running while the queue lasts
@@ -264,6 +272,7 @@ void AppImageUpdateManager::downloadUpdate(const QString &filePath,
     // zsync: reuse the blocks the installed file already has, download the rest.
     const QString newFile = filePath + QStringLiteral(".new");
     auto *zsync = new ZsyncDownloader(m_nam, filePath, QUrl(url), newFile, this);
+    zsync->setRequestGuard([this, filePath]() { return downloadCurrent(filePath); });
     connect(zsync, &ZsyncDownloader::progress, this, [this, filePath](int percent) {
         Q_EMIT downloadProgress(filePath, percent);
     });
@@ -271,6 +280,8 @@ void AppImageUpdateManager::downloadUpdate(const QString &filePath,
         zsync->deleteLater();
         if (ok) {
             swapAndFinalizeDownload(filePath, newFile, displayName, appIconId);
+        } else if (!downloadCurrent(filePath)) {
+            Q_EMIT downloadFinished(filePath, false, true);
         } else if (zsync->targetUrl().isValid()) {
             // Ranges not served, or the result didn't check out: the whole file instead.
             downloadBinary(filePath, zsync->targetUrl(), zsync->sha1(), displayName, appIconId);
@@ -325,6 +336,10 @@ void AppImageUpdateManager::startFullHttpDownload(const QString &filePath,
         const QUrl binaryUrl = QUrl(zsyncUrl).resolved(QUrl(binaryUrlStr));
         qCDebug(AIM_LOG) << "Fallback: resolved binary URL to" << binaryUrl.toString();
 
+        if (!downloadCurrent(filePath)) {
+            Q_EMIT downloadFinished(filePath, false, true);
+            return;
+        }
         downloadBinary(filePath, binaryUrl, remoteSha1, displayName, appIconId);
     });
 }
@@ -416,12 +431,16 @@ void AppImageUpdateManager::downloadBinary(const QString &filePath,
     });
 }
 
+bool AppImageUpdateManager::downloadCurrent(const QString &filePath) const
+{
+    const auto it = m_replaced.constFind(filePath);
+    return it != m_replaced.cend() && it->context == updateContext(filePath, loadUpdateSource(filePath))
+        && !isPinned(filePath);
+}
+
 void AppImageUpdateManager::downloadFailed(const QString &filePath)
 {
-    const auto installed = m_replaced.value(filePath);
-    const bool superseded = installed.context != updateContext(filePath, loadUpdateSource(filePath))
-        || isPinned(filePath);
-    Q_EMIT downloadFinished(filePath, false, superseded);
+    Q_EMIT downloadFinished(filePath, false, !downloadCurrent(filePath));
 }
 
 void AppImageUpdateManager::swapAndFinalizeDownload(const QString &filePath,
@@ -432,12 +451,22 @@ void AppImageUpdateManager::swapAndFinalizeDownload(const QString &filePath,
     // Successfully downloaded — rename old → .bak before swap so it
     // can be recovered if the process is killed between the two renames.
     const auto installed = m_replaced.value(filePath);
-    if (installed.context != updateContext(filePath, loadUpdateSource(filePath))
-        || isPinned(filePath)) {
+    if (!downloadCurrent(filePath)) {
         // A replacement or source edit during the download supersedes this update.
         QFile::remove(newFile);
         Q_EMIT downloadFinished(filePath, false, true);
         return;
+    }
+    if (installed.source.filtersReleases()) {
+        // A matching name or sidecar is not proof that the server sent an AppImage.
+        QFile payload(newFile);
+        const QByteArray header = payload.open(QIODevice::ReadOnly) ? payload.read(11) : QByteArray();
+        if (!header.startsWith("\x7f" "ELF") || (header.mid(8) != "AI\x01" && header.mid(8) != "AI\x02")) {
+            payload.close();
+            QFile::remove(newFile);
+            downloadFailed(filePath);
+            return;
+        }
     }
     const QString bakFile = filePath + QStringLiteral(".bak");
     QFile::remove(bakFile); // remove stale bak from a previous crashed update

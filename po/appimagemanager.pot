@@ -1909,7 +1909,7 @@ msgid ""
 "It starts when you log in. To start it now, run: appimagemanager --daemon"
 msgstr ""
 
-#: src/core/releasechecker.cpp:142
+#: src/core/releasechecker.cpp:173
 msgid "No matching asset for %1 in release %2 on this computer"
 msgstr ""
 
@@ -1933,4 +1933,12 @@ msgstr ""
 msgid ""
 "The filename must match exactly, including case. Use * for any text or ? for "
 "one character. A missing match fails the check."
+msgstr ""
+
+#: src/core/releasechecker.cpp:169
+msgid "Multiple AppImages match release %1. Narrow the asset filename or glob."
+msgstr ""
+
+#: src/gui/appimagelistmodel.cpp:1069
+msgid "The update source or file changed. Reopen the release notes."
 msgstr ""

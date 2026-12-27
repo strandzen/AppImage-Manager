@@ -265,6 +265,9 @@ private Q_SLOTS:
         check({}, QStringLiteral("v3.0"), ReleaseChecker::Result::Failed);
         check(assets({"Tool.AppImage"}), QStringLiteral("v2.0"), ReleaseChecker::Result::UpToDate);
         source.assetPattern = QStringLiteral("Tool*");
+        check(assets({"Tool.tar.gz.zsync"}), QStringLiteral("v4.0"), ReleaseChecker::Result::Failed);
+        check(assets({"Tool.tar.gz.zsync", "Tool.AppImage"}), QStringLiteral("v4.0"),
+              ReleaseChecker::Result::UpdateAvailable, QStringLiteral("https://x/Tool.AppImage"));
         check(assets({"Tool.AppImage", "Tool-debug.AppImage", "Tool-debug.AppImage.zsync"}),
               QStringLiteral("v4.0"), ReleaseChecker::Result::Failed);
         check(assets({"Tool-debug.AppImage.zsync", "Tool.AppImage"}),
@@ -278,6 +281,92 @@ private Q_SLOTS:
         source.assetPattern.clear();
         saveUpdateSource(path, source);
         QVERIFY(!loadUpdateSource(path).filtersReleases());
+        saveUpdateSource(path, {});
+    }
+
+    void prefixedVersions()
+    {
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("v");
+        source.installedTag = QStringLiteral("v2.0");
+        QVERIFY(!isNewerRelease(QStringLiteral("v2.0"), QStringLiteral("1.0"), source));
+        QVERIFY(!isNewerRelease(QStringLiteral("v2.0-rc1"), {}, source));
+        source.installedTag = QStringLiteral("v2.0-rc2");
+        QVERIFY(!isNewerRelease(QStringLiteral("v2.0-rc1"), {}, source));
+        QVERIFY(isNewerRelease(QStringLiteral("v2.0-rc3"), {}, source));
+        QVERIFY(isNewerRelease(QStringLiteral("v2.0"), {}, source));
+        source.tagPrefix = QStringLiteral("desktop-v");
+        source.installedTag.clear();
+        QVERIFY(!isNewerRelease(QStringLiteral("desktop-v1.9.4"), QStringLiteral("2.0"), source));
+        QVERIFY(isNewerRelease(QStringLiteral("desktop-v2.1"), QStringLiteral("2.0"), source));
+        source.tagPrefix = QStringLiteral("daily.");
+        QVERIFY(isNewerRelease(QStringLiteral("daily.1"), QStringLiteral("2.0"), source));
+    }
+
+    void fallbackAfterEdit_data()
+    {
+        QTest::addColumn<QByteArray>("control");
+        QTest::newRow("retry control") << QByteArray("URL: Tool.AppImage\n\n");
+        QTest::newRow("known target") << (QByteArray("Blocksize: 16\nLength: 16\nURL: Tool.AppImage\n\n")
+                                          + QByteArray(20, 'x'));
+    }
+
+    void fallbackAfterEdit()
+    {
+        QFETCH(QByteArray, control);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Fallback.AppImage"));
+        QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("beta-");
+        saveUpdateSource(path, source);
+        ReleaseNetwork network;
+        network.json = control;
+        AppImageUpdateManager manager(&network);
+        QSignalSpy done(&manager, &AppImageUpdateManager::downloadFinished);
+        manager.downloadUpdate(path, QStringLiteral("https://x/Tool.AppImage.zsync"), {}, {}, {},
+                               updateContext(path, source));
+        source.tagPrefix = QStringLiteral("stable-");
+        saveUpdateSource(path, source);
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!done.first().at(1).toBool());
+        QVERIFY(done.first().at(2).toBool());
+        QCOMPARE(network.requests.size(), 1);
+        QVERIFY(!QFileInfo::exists(path + QStringLiteral(".new")));
+        saveUpdateSource(path, {});
+    }
+
+    void filteredPayload()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Payload.AppImage"));
+        QFile installed(path);
+        QVERIFY(installed.open(QIODevice::WriteOnly));
+        installed.write("original");
+        installed.close();
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.assetPattern = QStringLiteral("Tool*");
+        saveUpdateSource(path, source);
+        QNetworkAccessManager network;
+        AppImageUpdateManager manager(&network);
+        manager.setCompletionNotifications(false);
+        QSignalSpy done(&manager, &AppImageUpdateManager::downloadFinished);
+        QFile binary(dir.filePath(QStringLiteral("Tool.AppImage")));
+        for (bool valid : {false, true}) {
+            const QByteArray bytes = valid ? QByteArray::fromHex("7f454c4602010100414902") : QByteArray("archive");
+            QVERIFY(binary.open(QIODevice::WriteOnly));
+            binary.write(bytes);
+            binary.close();
+            manager.downloadUpdate(path, QUrl::fromLocalFile(binary.fileName()).toString(), {}, {}, {},
+                                   updateContext(path, source));
+            QTRY_COMPARE(done.size(), 1);
+            QCOMPARE(done.takeFirst().at(1).toBool(), valid);
+            QVERIFY(installed.open(QIODevice::ReadOnly));
+            QCOMPARE(installed.readAll(), valid ? bytes : QByteArray("original"));
+            installed.close();
+            QCOMPARE(hasPrevious(path), valid);
+        }
+        forgetPrevious(path);
         saveUpdateSource(path, {});
     }
 
