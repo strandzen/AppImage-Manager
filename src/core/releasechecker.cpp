@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #include "releasechecker.h"
 #include "appimageinfo.h"
-#include "updatesource.h"
+#include "releasenotes.h"
 
 #include <KLocalizedString>
 
@@ -55,10 +55,15 @@ void ReleaseChecker::check(const QString &filePath, const QString &embeddedUpdat
     m_filePath = filePath;
     m_fileName = QFileInfo(filePath).fileName();
     m_currentVersion = currentVersion;
-    m_installedTag = source.installedTag;
+    m_source = source;
     const QString kind = m_parts.value(0);
 
     if (kind == QLatin1String("gh-releases-zsync") && m_parts.size() >= 3) {
+        // Atom has neither reliable channel information nor the list of assets.
+        if (source.filtersReleases()) {
+            checkReleases(releaseListUrl(info, true), true);
+            return;
+        }
         // /releases/latest never returns a pre-release; the list does, newest first.
         checkGithubFeedFirst(QUrl(source.prerelease
             ? QStringLiteral("https://api.github.com/repos/%1/%2/releases?per_page=10").arg(m_parts.at(1), m_parts.at(2))
@@ -88,7 +93,7 @@ void ReleaseChecker::checkReleases(const QUrl &url, bool github)
 
         if (reply->error() != QNetworkReply::NoError) {
             m_error = describeReplyError(reply, true);
-            if (github) {
+            if (github && !m_source.filtersReleases()) {
                 qCDebug(AIM_LOG) << "GitHub API check failed (" << reply->errorString() << "). Falling back to Atom RSS feed...";
                 checkAtomFeed();
             } else {
@@ -100,7 +105,10 @@ void ReleaseChecker::checkReleases(const QUrl &url, bool github)
 
         const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
         QJsonObject release;
-        if (doc.isObject()) {
+        if (m_source.filtersReleases()) {
+            const auto releases = filteredReleases(doc.array(), m_source);
+            release = releases.value(0);
+        } else if (doc.isObject()) {
             release = doc.object();
         } else {
             for (const QJsonValue &val : doc.array()) {
@@ -120,6 +128,24 @@ void ReleaseChecker::checkReleases(const QUrl &url, bool github)
 
         const QString pattern = github ? m_parts.value(4) : QString();
         const QJsonArray assets = release.value(QLatin1String("assets")).toArray();
+        if (!m_source.assetPattern.isEmpty()) {
+            // An explicit glob matches the whole, case-sensitive asset name. Never
+            // infer a sibling, retry without the pattern or choose an older release.
+            const QRegularExpression glob(QRegularExpression::wildcardToRegularExpression(m_source.assetPattern));
+            QJsonArray matches;
+            for (const auto &asset : assets) {
+                if (glob.isValid() && glob.match(asset.toObject().value(QLatin1String("name")).toString()).hasMatch())
+                    matches.append(asset);
+            }
+            const QString selected = pickAsset(matches, {}, m_fileName, QSysInfo::currentCpuArchitecture());
+            if (selected.isEmpty()) {
+                m_error = i18n("No matching asset for %1 in release %2 on this computer", m_source.assetPattern, tag);
+                Q_EMIT checkFinished(Result::Failed, {}, {});
+                return;
+            }
+            finishWithTag(tag, selected);
+            return;
+        }
         QString url = pickAsset(assets, pattern, m_fileName, QSysInfo::currentCpuArchitecture());
         if (url.isEmpty() && !pattern.isEmpty()) // stale pattern: fall back to name heuristics
             url = pickAsset(assets, {}, m_fileName, QSysInfo::currentCpuArchitecture());
@@ -182,8 +208,8 @@ void ReleaseChecker::checkDirect(const QUrl &url)
         }
 
         bool newer;
-        if (!m_installedTag.isEmpty()) {
-            newer = marker != m_installedTag;
+        if (!m_source.installedTag.isEmpty()) {
+            newer = marker != m_source.installedTag;
         } else {
             // Never updated from this URL: compare with the local file when possible.
             const QFileInfo local(m_filePath);
@@ -199,9 +225,12 @@ void ReleaseChecker::checkDirect(const QUrl &url)
 
 bool ReleaseChecker::isNewerThanInstalled(const QString &tag) const
 {
+    // Channel tags may be opaque, including several builds of the same version.
+    if (!m_source.tagPrefix.isEmpty())
+        return tag != (m_source.installedTag.isEmpty() ? m_currentVersion : m_source.installedTag);
     const QString remoteVer = normalizeVersion(tag);
     const QString localVer = normalizeVersion(m_currentVersion);
-    if (!m_installedTag.isEmpty() && normalizeVersion(m_installedTag) == remoteVer)
+    if (!m_source.installedTag.isEmpty() && normalizeVersion(m_source.installedTag) == remoteVer)
         return false; // this exact release was installed by our last update
     if (QVersionNumber::fromString(localVer).isNull())
         return true;  // installed version unknown; installedTag tracks it after one update
@@ -245,7 +274,7 @@ void ReleaseChecker::finishWithTag(const QString &tag, const QString &url)
         Q_EMIT checkFinished(Result::Failed, {}, {});
         return;
     }
-    Q_EMIT checkFinished(Result::UpdateAvailable, remoteVer, url);
+    Q_EMIT checkFinished(Result::UpdateAvailable, m_source.filtersReleases() ? tag : remoteVer, url);
 }
 
 void ReleaseChecker::checkAtomFeed()

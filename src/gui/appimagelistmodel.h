@@ -150,14 +150,15 @@ public:
     Q_INVOKABLE void checkForUpdates();
     Q_INVOKABLE void downloadUpdate(int row);
     // Per-AppImage update source (see core/updatesource.h).
-    // Returns { input, type, prerelease, embedded, embeddedLabel }: input as the user would type
+    // Returns the source options and embedded information: input as the user would type
     // it, type "" (built-in) / "github" / "forgejo" / "zsync" / "url", embedded the AppImage's own
     // update info and embeddedLabel its description.
     Q_INVOKABLE QVariantMap updateSource(int row) const;
     // input: anything parseUpdateSourceInput() accepts, or empty to clear; type "" auto-detects.
     // Returns false when the input is unusable. On success the row's update state resets (run
     // checkForUpdates to re-check).
-    Q_INVOKABLE bool setUpdateSource(int row, const QString &input, const QString &type, bool prerelease);
+    Q_INVOKABLE bool setUpdateSource(int row, const QString &input, const QString &type, bool prerelease,
+                                      const QVariantMap &options = {});
     // Live feedback for the dialog: { valid, type, label } ("Codeberg · owner/repo").
     Q_INVOKABLE QVariantMap describeUpdateSourceInput(const QString &input, const QString &type) const;
     // Launch environment (see core/launchenvironment.h) as "KEY=value" lines.

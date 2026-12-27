@@ -76,16 +76,20 @@ Kirigami.Dialog {
         forcedType = ""
         repoField.text = hasOverride ? src.input : embeddedRepo
         prereleaseBox.checked = src.prerelease ?? false
+        prefixField.text = src.tagPrefix ?? ""
+        assetField.text = src.assetPattern ?? ""
         errorMessage.visible = false
         open()
     }
 
     function save() {
         const trimmed = repoField.text.trim()
+        const options = { tagPrefix: prefixField.text.trim(), assetPattern: assetField.text.trim() }
         // Unchanged built-in GitHub repo without pre-releases needs no override.
         const unchanged = trimmed === embeddedRepo && !prereleaseBox.checked && forcedType === ""
+            && !options.tagPrefix && !options.assetPattern
         const value = unchanged ? "" : trimmed
-        if (!proxyModel.setUpdateSource(proxyRow, value, forcedType, isRepository && prereleaseBox.checked)) {
+        if (!proxyModel.setUpdateSource(proxyRow, value, forcedType, isRepository && prereleaseBox.checked, options)) {
             errorMessage.visible = true
             return
         }
@@ -181,6 +185,25 @@ Kirigami.Dialog {
                 visible: dialog.isRepository
                 text: i18n("Include pre-releases")
             }
+
+            ColumnLayout {
+                visible: dialog.detected.type === "github"
+                Layout.fillWidth: true
+
+                Controls.Label { text: i18n("Tag prefix (optional)") }
+                Controls.TextField {
+                    id: prefixField
+                    Layout.fillWidth: true
+                    placeholderText: i18n("All tags")
+                }
+
+                Controls.Label { text: i18n("Asset filename or glob (optional)") }
+                Controls.TextField {
+                    id: assetField
+                    Layout.fillWidth: true
+                    placeholderText: i18n("For example, MyApp-*-x86_64.AppImage")
+                }
+            }
         }
 
         Kirigami.InlineMessage {
@@ -197,7 +220,9 @@ Kirigami.Dialog {
             wrapMode: Text.WordWrap
             color: Kirigami.Theme.disabledTextColor
             font: Kirigami.Theme.smallFont
-            text: dialog.isRepository
+            text: dialog.detected.type === "github" && assetField.text.trim()
+                ? i18n("The filename must match exactly, including case. Use * for any text or ? for one character. A missing match fails the check.")
+                : dialog.isRepository
                 ? i18n("The release file matching this computer's architecture is downloaded. Delta updates are used when the release also publishes a .zsync file.")
                 : dialog.detected.type === "url"
                     ? i18n("The file is downloaded again whenever the server reports a newer build. Web pages are refused.")

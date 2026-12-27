@@ -23,10 +23,19 @@ struct UpdateSource {
     QString value;
     bool prerelease = false;  // GitHub and Forgejo only
     QString installedTag;     // release tag (or direct-download build marker) installed by the last update
+    QString tagPrefix;
+    QString assetPattern;
+
+    bool operator==(const UpdateSource &) const = default;
+
+    bool filtersReleases() const
+    {
+        return type == UpdateSourceType::GitHub && (!tagPrefix.isEmpty() || !assetPattern.isEmpty());
+    }
 };
 
 APPIMAGEMANAGER_EXPORT UpdateSource loadUpdateSource(const QString &filePath);
-// Saves type, value and prerelease. Type None clears the override. Changing the
+// Saves source options. Type None clears the override. Changing the
 // source forgets installedTag, since it belonged to the old source.
 APPIMAGEMANAGER_EXPORT void saveUpdateSource(const QString &filePath, const UpdateSource &source);
 APPIMAGEMANAGER_EXPORT void saveInstalledTag(const QString &filePath, const QString &tag);

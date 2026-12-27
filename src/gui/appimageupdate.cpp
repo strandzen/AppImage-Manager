@@ -53,8 +53,8 @@ void AppImageUpdateManager::checkForUpdates(const QList<CheckItem> &items)
 
     m_checkQueue.clear();
     for (CheckItem item : items) {
-        item.updateInfo = effectiveUpdateInfo(item.updateInfo, loadUpdateSource(item.filePath));
-        if (isSupportedUpdateInfo(item.updateInfo) && !isPinned(item.filePath))
+        const QString info = effectiveUpdateInfo(item.updateInfo, loadUpdateSource(item.filePath));
+        if (isSupportedUpdateInfo(info) && !isPinned(item.filePath))
             m_checkQueue.enqueue(item);
     }
 
@@ -81,18 +81,24 @@ void AppImageUpdateManager::checkNextItem()
     if (m_checkQueue.isEmpty())
         return;
 
-    const CheckItem item = m_checkQueue.dequeue();
+    CheckItem item = m_checkQueue.dequeue();
+    const auto source = loadUpdateSource(item.filePath);
+    item.updateInfo = effectiveUpdateInfo(item.updateInfo, source);
     const quint64 batch = m_batch;
 
     if (isReleaseUpdateInfo(item.updateInfo)) {
         const QString filePath = item.filePath;
         auto *checker = new ReleaseChecker(m_nam, this);
         connect(checker, &ReleaseChecker::checkFinished, this,
-                [this, filePath, checker, batch](ReleaseChecker::Result result,
+                [this, filePath, checker, batch, source](ReleaseChecker::Result result,
                                                  const QString &ver, const QString &url) {
             checker->deleteLater();
             if (batch != m_batch)
                 return;
+            if (loadUpdateSource(filePath) != source || isPinned(filePath)) {
+                finishOneCheck(false); // the result belongs to the old source
+                return;
+            }
             const bool networkFailed = (result == ReleaseChecker::Result::NetworkFailed);
             if (result == ReleaseChecker::Result::UpdateAvailable)
                 Q_EMIT updateFound(filePath, ver, url);
@@ -107,6 +113,8 @@ void AppImageUpdateManager::checkNextItem()
 
     } else if (item.updateInfo.startsWith(QLatin1String("zsync|"))) {
         checkZsyncItem(item, batch);
+    } else {
+        finishOneCheck(false); // source cleared while queued
     }
 }
 

@@ -188,6 +188,8 @@ Open them from the menu (☰), or with Ctrl+,. The pages are listed on the left:
 
 **An app shows a blank or broken window.** Many apps built with WebKit or Electron need an environment variable on some systems. Select the app, click ⋯ → **Environment Variables…** and add, for example, `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
+**Choosing a GitHub build.** In **Update Source…**, enter the repository and optionally set a case-sensitive tag prefix (for example, `nightly-`) and an asset filename or glob (for example, `Editor-*-x86_64.AppImage`). With either filter set, checks and release notes use the 100 most recent release entries from the GitHub API. The newest publication in that channel wins. Drafts are skipped and pre-releases require **Include pre-releases**. If the requested file is missing or incompatible, the check fails. Clear both fields to restore automatic selection.
+
 **An AppImage never gets updates.** It probably doesn't say where it is released. Click ⋯ → **Update Source…** and paste its repository or download link. The line under the field shows what was detected; pick another type there if it guessed wrong.
 
 **I rebuilt with makepkg but nothing changed.** Use `makepkg -sif`, see [Arch Linux](#arch-linux). Then close AppImage Manager completely and start it again: a window that is still open just comes to the front.
@@ -202,7 +204,7 @@ Open them from the menu (☰), or with Ctrl+,. The pages are listed on the left:
 
 **A sandboxed app has no internet.** Its network access may be turned off: ⋯ → **Sandbox…** → turn on **Allow network access**. Details say "On · no network" while it's off.
 
-**A check failed: "The server's request limit is reached".** GitHub answers at most 60 requests per hour from one address without a login. AppImage Manager asks GitHub's API only when a newer release exists, so this is rare; if it happens, check again an hour later.
+**A check failed: "The server's request limit is reached".** GitHub answers at most 60 requests per hour from one address without a login. AppImage Manager usually checks a public feed first, but filtered sources need the API on every check, so this is rare; if it happens, check again an hour later.
 
 **I want to see what AppImage Manager is doing.** Turn on its debug output in `kdebugsettings` (search for "appimagemanager"), or start it from a terminal with:
 

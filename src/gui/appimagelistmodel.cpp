@@ -861,6 +861,8 @@ QVariantMap AppImageListModel::updateSource(int row) const
         { QStringLiteral("input"), input },
         { QStringLiteral("type"), updateSourceTypeName(source.type) },
         { QStringLiteral("prerelease"), source.prerelease },
+        { QStringLiteral("tagPrefix"), source.tagPrefix },
+        { QStringLiteral("assetPattern"), source.assetPattern },
         { QStringLiteral("embedded"), item.info.updateInfo },
         { QStringLiteral("embeddedLabel"), describeUpdateInfo(item.info.updateInfo) },
     };
@@ -1038,7 +1040,7 @@ void AppImageListModel::fetchReleaseNotes(int row)
     const UpdateSource source = loadUpdateSource(path);
     const QString info = effectiveUpdateInfo(item.info.updateInfo, source);
     const QString page = updateSourceWebUrl(info) + QStringLiteral("/releases");
-    const QUrl url = releaseListUrl(info);
+    const QUrl url = releaseListUrl(info, source.filtersReleases());
     if (!url.isValid()) {
         Q_EMIT releaseNotesReady(path, {}, {}, i18n("This app's update source has no release notes."));
         return;
@@ -1049,8 +1051,7 @@ void AppImageListModel::fetchReleaseNotes(int row)
     request.setTransferTimeout(20000);
     QNetworkReply *reply = m_network->get(request);
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, path, page, version = item.info.version, tag = source.installedTag,
-             prerelease = source.prerelease]() {
+            [this, reply, path, page, version = item.info.version, source]() {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
             Q_EMIT releaseNotesReady(path, {}, page, ReleaseChecker::describeReplyError(reply, true));
@@ -1058,7 +1059,7 @@ void AppImageListModel::fetchReleaseNotes(int row)
         }
         QVariantList notes;
         const QLocale locale;
-        for (const ReleaseNote &note : pickReleaseNotes(reply->readAll(), version, tag, prerelease)) {
+        for (const ReleaseNote &note : pickReleaseNotes(reply->readAll(), version, source)) {
             notes.append(QVariantMap{
                 { QStringLiteral("tag"), note.tag },
                 { QStringLiteral("name"), note.name },
@@ -1094,13 +1095,18 @@ bool AppImageListModel::restorePrevious(int row)
     return true;
 }
 
-bool AppImageListModel::setUpdateSource(int row, const QString &input, const QString &type, bool prerelease)
+bool AppImageListModel::setUpdateSource(int row, const QString &input, const QString &type, bool prerelease,
+                                         const QVariantMap &options)
 {
     if (row < 0 || row >= m_items.size()) return false;
     UpdateSource source = parseUpdateSourceInput(input, updateSourceTypeFromName(type));
     if (source.type == UpdateSourceType::None && !input.trimmed().isEmpty())
         return false;
     source.prerelease = prerelease;
+    if (source.type == UpdateSourceType::GitHub) {
+        source.tagPrefix = options.value(QStringLiteral("tagPrefix")).toString().trimmed();
+        source.assetPattern = options.value(QStringLiteral("assetPattern")).toString().trimmed();
+    }
 
     Item &item = m_items[row];
     saveUpdateSource(item.filePath, source);
@@ -1138,7 +1144,7 @@ void AppImageListModel::downloadUpdate(int row)
 {
     if (row < 0 || row >= m_items.size()) return;
     Item &item = m_items[row];
-    if (item.updateUrl.isEmpty() || item.isUpdating) return;
+    if (!hasUpdate(item) || item.updateUrl.isEmpty() || item.isUpdating) return;
 
     item.isUpdating     = true;
     item.updateProgress = 0;

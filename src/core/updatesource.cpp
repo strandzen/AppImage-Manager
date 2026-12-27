@@ -54,6 +54,10 @@ UpdateSource loadUpdateSource(const QString &filePath)
     if (source.value.isEmpty())
         source.type = UpdateSourceType::None;
     source.prerelease = group.readEntry("Prerelease", false);
+    if (source.type == UpdateSourceType::GitHub) {
+        source.tagPrefix = group.readEntry("TagPrefix", QString());
+        source.assetPattern = group.readEntry("AssetPattern", QString());
+    }
     source.installedTag = group.readEntry("InstalledTag", QString());
     return source;
 }
@@ -62,9 +66,17 @@ void saveUpdateSource(const QString &filePath, const UpdateSource &source)
 {
     KConfigGroup group = sourceGroup(filePath);
     const UpdateSource old = loadUpdateSource(filePath);
-    if (old.type != source.type || old.value != source.value)
+    if (old.type != source.type || old.value != source.value
+        || old.tagPrefix != source.tagPrefix || old.assetPattern != source.assetPattern)
         group.deleteEntry("InstalledTag");
     group.deleteEntry("Repo");
+    if (source.filtersReleases()) {
+        group.writeEntry("TagPrefix", source.tagPrefix);
+        group.writeEntry("AssetPattern", source.assetPattern);
+    } else {
+        group.deleteEntry("TagPrefix");
+        group.deleteEntry("AssetPattern");
+    }
     if (source.type == UpdateSourceType::None || source.value.isEmpty()) {
         group.deleteEntry("Type");
         group.deleteEntry("Value");

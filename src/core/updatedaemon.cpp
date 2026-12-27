@@ -504,16 +504,14 @@ void UpdateDaemon::ReloadState()
                 m_model->setState(item.path, TrayModel::Pinned, {}, {}, {});
             continue;
         }
-        if (item.state == TrayModel::Pinned) {
-            const bool source = isSupportedUpdateInfo(effectiveUpdateInfo(item.updateInfo, loadUpdateSource(item.path)));
-            m_model->setState(item.path, source ? TrayModel::NotChecked : TrayModel::NoSource, {}, {}, {});
-        }
-        if (item.state == TrayModel::NoSource)
-            continue;
         const QString key = QFileInfo(item.path).fileName();
         const auto it = results.constFind(key);
-        if (it == results.cend() || it->versionAtCheck != item.version)
-            continue; // not checked there, or our row has not seen the new file yet
+        // Editing a source removes its result. Discard any old download in the tray too.
+        if (it == results.cend() || it->versionAtCheck != item.version) {
+            const bool source = isSupportedUpdateInfo(effectiveUpdateInfo(item.updateInfo, loadUpdateSource(item.path)));
+            m_model->setState(item.path, source ? TrayModel::NotChecked : TrayModel::NoSource);
+            continue;
+        }
         m_model->setState(item.path, static_cast<TrayModel::State>(it->state), it->newVersion, it->url, it->reason);
         // Seen in the main window: no notification for it later.
         if (it->state == UpdateState::UpdateAvailable)
