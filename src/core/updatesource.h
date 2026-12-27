@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #pragma once
 
+#include <QSet>
 #include <QString>
 #include "appimagemanager_qml_export.h"
 
@@ -39,15 +40,21 @@ APPIMAGEMANAGER_EXPORT UpdateSource loadUpdateSource(const QString &filePath);
 // Carry settings across a rename of the same file and retire stale tags.
 // Returns true when a cached check for this filename needs to be dropped.
 APPIMAGEMANAGER_EXPORT bool reconcileUpdateSource(const QString &filePath);
+// One index of missing siblings per folder scan. Returns filenames whose results were retired.
+QSet<QString> reconcileUpdateSources(const QSet<QString> &paths);
 // Explicit replacement carries the source, never the old installed tag.
 APPIMAGEMANAGER_EXPORT void replaceUpdateSource(const QString &oldPath, const QString &newPath);
 APPIMAGEMANAGER_EXPORT QString fileIdentity(const QString &filePath);
 APPIMAGEMANAGER_EXPORT bool hasUsableVersion(const QString &version);
 APPIMAGEMANAGER_EXPORT QString trackedVersion(const QString &version, const UpdateSource &source);
 
+// Binds cached results and downloads to the file and source used for the check.
+APPIMAGEMANAGER_EXPORT QString updateContext(const QString &path, const UpdateSource &source);
+
 // Saves source options. Type None clears the override. Changing the
 // source forgets installedTag, since it belonged to the old source.
-APPIMAGEMANAGER_EXPORT void saveUpdateSource(const QString &filePath, const UpdateSource &source);
+APPIMAGEMANAGER_EXPORT void saveUpdateSource(const QString &filePath, const UpdateSource &source,
+                                           const QString &embedded = {});
 APPIMAGEMANAGER_EXPORT void saveInstalledTag(const QString &filePath, const QString &tag);
 // A web link only. Never pass it to the downloader.
 APPIMAGEMANAGER_EXPORT QString releasePage(const UpdateSource &source, const QString &tag);

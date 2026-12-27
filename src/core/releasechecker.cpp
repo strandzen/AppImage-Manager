@@ -57,7 +57,7 @@ void ReleaseChecker::check(const QString &filePath, const QString &embeddedUpdat
     m_parts = info.split(QLatin1Char('|'));
     m_filePath = filePath;
     m_fileName = QFileInfo(filePath).fileName();
-    m_currentVersion = trackedVersion(currentVersion, source);
+    m_currentVersion = currentVersion;
     m_source = source;
     const QString kind = m_parts.value(0);
 
@@ -81,6 +81,35 @@ void ReleaseChecker::check(const QString &filePath, const QString &embeddedUpdat
         m_error = i18n("Unsupported update information");
         Q_EMIT checkFinished(Result::Failed, {}, {});
     }
+}
+
+// A sidecar is a transport for its binary, not a way to disambiguate builds.
+// Resolve the build among matching files first, then prefer its matching sidecar.
+static QString filteredAsset(const QJsonArray &assets, const QString &pattern, const QString &arch)
+{
+    const QRegularExpression glob(QRegularExpression::wildcardToRegularExpression(pattern));
+    if (!pattern.isEmpty() && !glob.isValid())
+        return {};
+    QString build, selected;
+    for (const auto &entry : assets) {
+        const auto asset = entry.toObject();
+        QString name = asset.value(QLatin1String("name")).toString();
+        const QString url = asset.value(QLatin1String("browser_download_url")).toString();
+        if (url.isEmpty() || (!pattern.isEmpty() && !glob.match(name).hasMatch())
+            || !ReleaseChecker::matchesArchitecture(name, arch))
+            continue;
+        const bool sidecar = name.endsWith(QLatin1String(".zsync"), Qt::CaseInsensitive);
+        if (sidecar)
+            name.chop(6);
+        if (name.isEmpty() || (!sidecar && !name.endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive)))
+            continue;
+        if (!build.isEmpty() && build != name)
+            return {};
+        build = name;
+        if (selected.isEmpty() || sidecar)
+            selected = url;
+    }
+    return selected;
 }
 
 void ReleaseChecker::checkReleases(const QUrl &url, bool github)
@@ -135,18 +164,12 @@ void ReleaseChecker::checkReleases(const QUrl &url, bool github)
         }
         const QString pattern = github ? m_parts.value(4) : QString();
         const QJsonArray assets = release.value(QLatin1String("assets")).toArray();
-        if (!m_source.assetPattern.isEmpty()) {
-            // An explicit glob matches the whole, case-sensitive asset name. Never
-            // infer a sibling, retry without the pattern or choose an older release.
-            const QRegularExpression glob(QRegularExpression::wildcardToRegularExpression(m_source.assetPattern));
-            QJsonArray matches;
-            for (const auto &asset : assets) {
-                if (glob.isValid() && glob.match(asset.toObject().value(QLatin1String("name")).toString()).hasMatch())
-                    matches.append(asset);
-            }
-            const QString selected = pickAsset(matches, {}, m_fileName, QSysInfo::currentCpuArchitecture());
+        if (m_source.filtersReleases()) {
+            const QString selected = filteredAsset(assets, m_source.assetPattern, QSysInfo::currentCpuArchitecture());
             if (selected.isEmpty()) {
-                m_error = i18n("No matching asset for %1 in release %2 on this computer", m_source.assetPattern, tag);
+                m_error = m_source.assetPattern.isEmpty()
+                    ? i18n("No AppImage for this computer in release %1", tag)
+                    : i18n("No matching asset for %1 in release %2 on this computer", m_source.assetPattern, tag);
                 Q_EMIT checkFinished(Result::Failed, {}, {});
                 return;
             }
@@ -232,20 +255,7 @@ void ReleaseChecker::checkDirect(const QUrl &url)
 
 bool ReleaseChecker::isNewerThanInstalled(const QString &tag) const
 {
-    // Channel tags may be opaque, including several builds of the same version.
-    if (!m_source.tagPrefix.isEmpty()) {
-        if (!m_source.installedTag.isEmpty())
-            return tag != m_source.installedTag;
-        if (!hasUsableVersion(tag) || !hasUsableVersion(m_currentVersion))
-            return tag != m_currentVersion;
-    }
-    const QString remoteVer = normalizeVersion(tag);
-    const QString localVer = normalizeVersion(m_currentVersion);
-    if (!m_source.installedTag.isEmpty() && normalizeVersion(m_source.installedTag) == remoteVer)
-        return false; // this exact release was installed by our last update
-    if (!hasUsableVersion(m_currentVersion))
-        return true;  // installed version unknown; installedTag tracks it after one update
-    return isNewerVersion(remoteVer, localVer);
+    return isNewerRelease(tag, m_currentVersion, m_source);
 }
 
 void ReleaseChecker::checkGithubFeedFirst(const QUrl &apiUrl)

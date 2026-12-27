@@ -3,6 +3,7 @@
 #include "updatesource.h"
 #include "appimageinfo.h"
 #include "checkresults.h"
+#include "previousversion.h"
 
 #include <KConfigGroup>
 #include <KLocalizedString>
@@ -11,9 +12,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QUrl>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 
 static KConfigGroup sourceGroup(const QString &filePath)
 {
@@ -27,9 +32,16 @@ static KConfigGroup sourceGroup(const QString &filePath)
 QString fileIdentity(const QString &filePath)
 {
     struct stat st {};
-    if (::stat(QFile::encodeName(filePath).constData(), &st) != 0 || !S_ISREG(st.st_mode))
+    const auto name = QFile::encodeName(filePath);
+    if (::stat(name.constData(), &st) != 0 || !S_ISREG(st.st_mode))
         return {};
-    return QStringLiteral("%1:%2:%3:%4:%5").arg(st.st_dev).arg(st.st_ino).arg(st.st_size)
+    // Device numbers can change on remount. Prefer the filesystem identifier.
+    struct statfs fs {};
+    QString volume = QString::number(st.st_dev);
+    if (::statfs(name.constData(), &fs) == 0 && (fs.f_fsid.__val[0] || fs.f_fsid.__val[1])) {
+        volume = QStringLiteral("fs%1.%2").arg(fs.f_fsid.__val[0]).arg(fs.f_fsid.__val[1]);
+    }
+    return QStringLiteral("%1:%2:%3:%4:%5").arg(volume).arg(st.st_ino).arg(st.st_size)
         .arg(st.st_mtim.tv_sec).arg(st.st_mtim.tv_nsec);
 }
 
@@ -46,53 +58,110 @@ QString trackedVersion(const QString &version, const UpdateSource &source)
     return source.installedTag;
 }
 
-bool reconcileUpdateSource(const QString &filePath)
+static void moveSettings(const QString &from, const QString &to, KConfig *config)
 {
-    const QString id = fileIdentity(filePath);
-    if (id.isEmpty())
-        return false;
-    const QFileInfo file(filePath);
-    KConfigGroup group = sourceGroup(filePath);
-    if (!group.exists()) {
-        // Only migrate a missing sibling. A copy or a hard link is a separate app.
-        auto sources = group.parent();
-        for (const auto &name : sources.groupList()) {
-            auto old = sources.group(name);
-            if (old.readEntry("FileIdentity", QString()) != id || QFileInfo::exists(file.dir().filePath(name)))
-                continue;
+    auto pins = config->group(QStringLiteral("Pinned"));
+    if (pins.readEntry(from, false))
+        pins.writeEntry(to, true);
+    else
+        pins.deleteEntry(to);
+    pins.deleteEntry(from);
+    moveReleaseHistory(from, to);
+    saveCheckResult(from, {});
+    saveCheckResult(to, {});
+}
+
+QSet<QString> reconcileUpdateSources(const QSet<QString> &paths)
+{
+    QSet<QString> changed;
+    if (paths.isEmpty())
+        return changed;
+    const auto config = KSharedConfig::openConfig(QStringLiteral("appimagemanagerrc"));
+    config->reparseConfiguration();
+    auto sources = config->group(QStringLiteral("UpdateSources"));
+    const QDir dir = QFileInfo(*paths.cbegin()).dir();
+    QMultiHash<QString, QString> missing;
+    for (const QString &name : sources.groupList()) {
+        if (QFileInfo(name).fileName() != name || QFileInfo::exists(dir.filePath(name)))
+            continue;
+        const QString id = sources.group(name).readEntry("FileIdentity", QString());
+        if (!id.isEmpty())
+            missing.insert(id, name);
+    }
+
+    for (const QString &path : paths) {
+        const QString id = fileIdentity(path);
+        if (id.isEmpty())
+            continue;
+        const QString name = QFileInfo(path).fileName();
+        auto group = sources.group(name);
+        const QString saved = group.readEntry("FileIdentity", QString());
+        if (saved == id)
+            continue;
+        // A unique missing sibling takes precedence over stale destination settings.
+        // A copy or a second name for a still-present file is a separate app.
+        if (missing.count(id) == 1) {
+            const QString from = missing.take(id);
+            auto old = sources.group(from);
+            group.deleteGroup();
             old.copyTo(&group);
             old.deleteGroup();
-            group.sync();
-            saveCheckResult(name, {});
-            saveCheckResult(file.fileName(), {});
-            return true;
+            moveSettings(from, name, config.data());
+            const QString backup = previousFilePath(dir.filePath(from));
+            if (QFileInfo::exists(backup) && QFile::rename(backup, previousFilePath(path))) {
+                auto previous = config->group(QStringLiteral("Previous"));
+                auto destination = previous.group(name);
+                destination.deleteGroup();
+                previous.group(from).copyTo(&destination);
+                previous.group(from).deleteGroup();
+            }
+            changed.insert(name);
+        } else if (group.exists()) {
+            if (!saved.isEmpty()) {
+                group.deleteEntry("InstalledTag");
+                saveCheckResult(name, {});
+                changed.insert(name);
+            }
+            group.writeEntry("FileIdentity", id);
         }
-        return false;
     }
-    const QString saved = group.readEntry("FileIdentity", QString());
-    if (saved == id)
-        return false;
-    if (!saved.isEmpty()) {
-        group.deleteEntry("InstalledTag");
-        saveCheckResult(file.fileName(), {});
-    }
-    group.writeEntry("FileIdentity", id);
-    group.sync();
-    return !saved.isEmpty();
+    config->sync();
+    return changed;
+}
+
+bool reconcileUpdateSource(const QString &filePath)
+{
+    return !reconcileUpdateSources({filePath}).isEmpty();
 }
 
 void replaceUpdateSource(const QString &oldPath, const QString &newPath)
 {
     const QString oldName = QFileInfo(oldPath).fileName();
     const QString newName = QFileInfo(newPath).fileName();
-    saveCheckResult(oldName, {});
     if (oldName != newName) {
-        saveCheckResult(newName, {});
         saveUpdateSource(newPath, loadUpdateSource(oldPath));
-        saveUpdateSource(oldPath, {});
+        auto old = sourceGroup(oldPath);
+        old.deleteGroup(); // includes tag-only entries for embedded repositories
+        moveSettings(oldName, newName, old.config());
+        old.sync();
+    } else {
+        saveCheckResult(oldName, {});
     }
     // Even if the destination previously used the very same repository.
     saveInstalledTag(newPath, {});
+}
+
+QString updateContext(const QString &path, const UpdateSource &source)
+{
+    const QString identity = fileIdentity(path);
+    if (identity.isEmpty())
+        return {};
+    // Avoid copying source URLs (which may contain credentials) into the state file.
+    const QJsonArray fields{identity, updateSourceTypeName(source.type), source.value,
+                            source.prerelease, source.tagPrefix, source.assetPattern, source.installedTag,
+                            source.releaseOnly};
+    const auto data = QJsonDocument(fields).toJson(QJsonDocument::Compact);
+    return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
 }
 
 QString updateSourceTypeName(UpdateSourceType type)
@@ -143,11 +212,19 @@ UpdateSource loadUpdateSource(const QString &filePath)
     return source;
 }
 
-void saveUpdateSource(const QString &filePath, const UpdateSource &source)
+void saveUpdateSource(const QString &filePath, const UpdateSource &source, const QString &embedded)
 {
     KConfigGroup group = sourceGroup(filePath);
     const UpdateSource old = loadUpdateSource(filePath);
-    if (old.type != source.type || old.value != source.value
+    // Enabling prereleases can turn a built-in repository into an explicit
+    // override of the same repository. That alone does not change the installed file.
+    const auto repository = [&embedded](const UpdateSource &value) {
+        if (value.type == UpdateSourceType::None && embedded.startsWith(QLatin1String("gh-releases-zsync|")))
+            return embedded.section(QLatin1Char('|'), 1, 2).replace(QLatin1Char('|'), QLatin1Char('/'));
+        return value.type == UpdateSourceType::GitHub ? value.value : QString();
+    };
+    const bool sameRepository = !repository(old).isEmpty() && repository(old) == repository(source);
+    if ((!sameRepository && (old.type != source.type || old.value != source.value))
         || old.tagPrefix != source.tagPrefix || old.assetPattern != source.assetPattern) {
         group.deleteEntry("InstalledTag");
         // A rollback can restore the file, but a tag from another channel is no longer meaningful.

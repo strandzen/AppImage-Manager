@@ -90,6 +90,7 @@ private:
         QString cachedDisplayName;
         QString cachedDescription;
         QString updateVersion;
+        QString updateContext;
         QString updateUrl;  // .zsync control file or direct .AppImage
         int  updateState     = 0;  // UpdateState; UpdateAvailable keeps updateVersion/updateUrl
         QString updateReason;

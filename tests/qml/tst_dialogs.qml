@@ -51,7 +51,23 @@ TestCase {
         }
     }
 
+    function test_updateSourceDialog_changedEligibility() {
+        const dlg = createTemporaryObject(updateSourceComp, root)
+        verify(dlg !== null)
+        dlg.openFor(0, "Tool")
+        tryCompare(dlg, "opened", true)
+        dlg.matchRequest = 1
+        listModel.installedTagReady(1, "daily-pre", "")
+        verify(dlg.suggestedTag)
+        dlg.eligibilityChanged()
+        verify(!dlg.tagEdited)
+        dlg.save()
+        verify(!("installedTag" in proxyModel.saved))
+        tryCompare(dlg, "opened", false)
+    }
+
     function test_updateSourceDialog_matchRequiresSave() {
+        proxyModel.saved = ({})
         const dlg = createTemporaryObject(updateSourceComp, root)
         verify(dlg !== null)
         dlg.openFor(0, "Tool")

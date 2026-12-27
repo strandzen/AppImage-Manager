@@ -349,6 +349,7 @@ PlasmoidItem {
                                 opacity: 0.7
                                 font: Kirigami.Theme.smallFont
                                 elide: Text.ElideRight
+                                textFormat: Text.PlainText
                                 text: {
                                     const d = row.modelData
                                     switch (d.state) {

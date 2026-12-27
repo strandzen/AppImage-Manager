@@ -22,6 +22,7 @@ Kirigami.Dialog {
     property int    matchRequest: 0
     property string matchMessage: ""
     property bool   tagEdited: false
+    property bool   suggestedTag: false
     property string forcedType: ""     // "" = detect
 
     signal saved(bool cleared)
@@ -90,6 +91,7 @@ Kirigami.Dialog {
         fileIdentity = src.fileIdentity ?? ""
         tagField.text = isRepository ? (src.installedTag ?? "") : ""
         tagEdited = false
+        suggestedTag = false
         matchRequest = 0
         matchMessage = ""
         errorMessage.visible = false
@@ -100,7 +102,9 @@ Kirigami.Dialog {
         const trimmed = repoField.text.trim()
         const options = { tagPrefix: prefixField.text.trim(), assetPattern: assetField.text.trim(),
                           releaseOnly: releaseOnlyBox.checked, fileIdentity: fileIdentity }
-        if (tagEdited && tagOptions.visible)
+        if (!trimmed && embeddedRepo && canSetTag)
+            options.installedTag = ""
+        else if (tagEdited && tagOptions.visible)
             options.installedTag = tagField.text.trim()
         // Unchanged built-in GitHub repo without pre-releases needs no override.
         const unchanged = trimmed === embeddedRepo && !prereleaseBox.checked && forcedType === ""
@@ -117,20 +121,29 @@ Kirigami.Dialog {
     function clearTag() {
         tagField.text = ""
         tagEdited = false
+        suggestedTag = false
         matchRequest = 0
         matchMessage = ""
+    }
+
+    function eligibilityChanged() {
+        matchRequest = 0
+        matchMessage = ""
+        if (suggestedTag)
+            clearTag()
     }
 
     Connections {
         target: typeof listModel !== "undefined" ? listModel : null
         function onInstalledTagReady(requestId, tag, error) {
-            if (requestId !== dialog.matchRequest)
+            if (!dialog.matchRequest || requestId !== dialog.matchRequest)
                 return
             dialog.matchRequest = 0
             dialog.matchMessage = error
             if (tag !== "") {
                 tagField.text = tag
                 dialog.tagEdited = true
+                dialog.suggestedTag = true
                 dialog.matchMessage = i18n("SHA-256 matched. Save to use this tag.")
             }
         }
@@ -226,7 +239,7 @@ Kirigami.Dialog {
 
             Controls.CheckBox {
                 id: prereleaseBox
-                onToggled: dialog.matchRequest = 0
+                onToggled: dialog.eligibilityChanged()
                 visible: dialog.isRepository
                 text: i18n("Include pre-releases")
             }
@@ -237,7 +250,7 @@ Kirigami.Dialog {
 
                 Controls.CheckBox {
                     id: releaseOnlyBox
-                    onToggled: dialog.matchRequest = 0
+                    onToggled: dialog.eligibilityChanged()
                     text: i18n("Release notifications only")
                 }
 
@@ -277,6 +290,7 @@ Kirigami.Dialog {
                         onTextEdited: {
                             errorMessage.visible = false
                             dialog.tagEdited = true
+                            dialog.suggestedTag = false
                             dialog.matchRequest = 0
                             dialog.matchMessage = ""
                         }

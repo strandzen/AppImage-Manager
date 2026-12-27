@@ -138,6 +138,31 @@ private Q_SLOTS:
         QVERIFY(m_proxy->setUpdateSource(0, {}, {}, false));
     }
 
+    void supersededOfferCannotBeRetried()
+    {
+        const auto path = writeStub(m_tmp.path(), QStringLiteral("Changed.AppImage"), 100);
+        m_model->scan();
+        QTRY_VERIFY(!m_model->isScanning());
+        QVERIFY(m_proxy->setUpdateSource(0, QStringLiteral("o/r"), {}, false));
+        auto *manager = m_model->findChild<AppImageUpdateManager *>();
+        QVERIFY(manager);
+        QTemporaryDir downloads;
+        const auto asset = writeStub(downloads.path(), QStringLiteral("Other.AppImage"), 200);
+        manager->itemChecked(path, { UpdateState::UpdateAvailable, QStringLiteral("v2"),
+            QUrl::fromLocalFile(asset).toString(), {}, {}, updateContext(path, loadUpdateSource(path)) });
+        QSignalSpy done(manager, &AppImageUpdateManager::downloadFinished);
+        m_model->downloadUpdate(0);
+        QVERIFY(QFile::resize(path, 150));
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(done.first().at(2).toBool());
+        QCOMPARE(m_model->updateCount(), 0);
+        QVERIFY(!m_model->hasPendingUpdate(0));
+        m_model->downloadUpdate(0);
+        QCOMPARE(done.size(), 1);
+        QCOMPARE(QFileInfo(path).size(), 150);
+        QVERIFY(m_proxy->setUpdateSource(0, {}, {}, false));
+    }
+
     void notificationIsNotAnUpdate()
     {
         const auto path = writeStub(m_tmp.path(), QStringLiteral("Alert.AppImage"), 100);

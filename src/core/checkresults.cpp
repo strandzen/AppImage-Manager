@@ -24,7 +24,7 @@ static bool isStored(UpdateState state)
 static QStringList toEntry(const CheckResult &result)
 {
     return { QString::number(static_cast<int>(result.state)), result.newVersion, result.url,
-             result.versionAtCheck, result.reason };
+             result.versionAtCheck, result.reason, result.context };
 }
 
 QHash<QString, CheckResult> loadCheckResults()
@@ -41,6 +41,7 @@ QHash<QString, CheckResult> loadCheckResults()
         result.url = entry.at(2);
         result.versionAtCheck = entry.at(3);
         result.reason = entry.value(4);
+        result.context = entry.value(5);
         if (isStored(result.state))
             results.insert(key, result);
     }
@@ -79,6 +80,21 @@ bool markReleaseSeen(const QString &fileName, const QString &page)
     seen.writeEntry(fileName, page);
     seen.sync();
     return true;
+}
+
+void moveReleaseHistory(const QString &from, const QString &to)
+{
+    auto config = stateConfig();
+    for (const auto &name : {QStringLiteral("ReleaseAnnouncements"), QStringLiteral("TrayAnnounced")}) {
+        auto group = config->group(name);
+        const QString seen = group.readEntry(from, QString());
+        if (seen.isEmpty())
+            group.deleteEntry(to);
+        else
+            group.writeEntry(to, seen);
+        group.deleteEntry(from);
+    }
+    config->sync();
 }
 
 QDateTime loadLastCheck()

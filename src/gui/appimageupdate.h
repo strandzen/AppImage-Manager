@@ -37,6 +37,7 @@ public:
         QString currentVersion;
         QString displayName;
         QString appIconId;
+        QString context = {};
     };
 
     explicit AppImageUpdateManager(QNetworkAccessManager *nam, QObject *parent = nullptr);
@@ -52,7 +53,8 @@ public:
                         const QString &url,
                         const QString &displayName,
                         const QString &appIconId,
-                        const QString &currentVersion = {});
+                        const QString &currentVersion,
+                        const QString &context);
 
 Q_SIGNALS:
     void checkingChanged();
@@ -64,7 +66,8 @@ Q_SIGNALS:
     void itemChecked(const QString &filePath, const CheckResult &result);
     void downloadProgress(const QString &filePath, int percent);
     // success=true: new file is in place; success=false: old file preserved.
-    void downloadFinished(const QString &filePath, bool success);
+    // Superseded offers must be discarded, even when a retry would otherwise be possible.
+    void downloadFinished(const QString &filePath, bool success, bool superseded);
 
 private:
     void checkZsyncItem(const CheckItem &item, quint64 batch);
@@ -85,10 +88,11 @@ private:
                                  const QString &appIconId);
 
     void checkNextItem();
+    void downloadFailed(const QString &filePath);
 
     struct InstalledFile {
         QString version;
-        QString identity;
+        QString context;
         UpdateSource source;
     };
     QHash<QString, InstalledFile> m_replaced;

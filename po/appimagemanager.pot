@@ -1618,12 +1618,6 @@ msgstr ""
 msgid "Include pre-releases"
 msgstr ""
 
-#: qml/UpdateSourceDialog.qml:190
-msgid ""
-"That cannot be used as an update source. Enter owner/repo, a repository URL, "
-"or a download URL."
-msgstr ""
-
 #: qml/UpdateSourceDialog.qml:201
 msgid ""
 "The release file matching this computer's architecture is downloaded. Delta "

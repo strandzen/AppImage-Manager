@@ -17,6 +17,8 @@
 #include <KSharedConfig>
 #include <QStandardPaths>
 
+#include <QFile>
+#include <QTemporaryDir>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -153,6 +155,9 @@ private Q_SLOTS:
         auto *manager = daemon.findChild<AppImageUpdateManager *>();
         QVERIFY(model && manager);
         model->upsert(item(path, QStringLiteral("Notice"), QStringLiteral("1")));
+        saveCheckResult(key, { UpdateState::UpToDate, {}, {}, QStringLiteral("1"), {} });
+        daemon.ReloadState();
+        QCOMPARE(model->item(path)->state, TrayModel::NotChecked);
         saveCheckResult(key, { UpdateState::ReleaseOnly, tag, {}, QStringLiteral("1"), {} });
         daemon.ReloadState();
         QCOMPARE(model->item(path)->state, TrayModel::ReleaseOnly);
@@ -169,10 +174,30 @@ private Q_SLOTS:
         daemon.updateAll();
         QCOMPARE(model->updatingCount(), 0);
         QCOMPARE(downloads.size(), 0);
+        QCOMPARE(model->updateCount(), 0);
         saveCheckResult(key, {});
         daemon.ReloadState();
         QCOMPARE(model->item(path)->state, TrayModel::NotChecked);
         saveUpdateSource(path, {});
+    }
+
+    void renameKeepsAnnouncement()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QTemporaryDir dir;
+        const QString from = QStringLiteral("NoticeBefore.AppImage");
+        const QString to = QStringLiteral("NoticeAfter.AppImage");
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.releaseOnly = true;
+        const QString page = releasePage(source, QStringLiteral("v2"));
+        QVERIFY(QFile(dir.filePath(from)).open(QIODevice::WriteOnly));
+        saveUpdateSource(dir.filePath(from), source);
+        markReleaseSeen(from, page);
+        QVERIFY(QFile::rename(dir.filePath(from), dir.filePath(to)));
+        QVERIFY(reconcileUpdateSource(dir.filePath(to)));
+        QVERIFY(!markReleaseSeen(to, page));
+        QVERIFY(markReleaseSeen(to, releasePage(source, QStringLiteral("v3"))));
+        saveUpdateSource(dir.filePath(to), {});
     }
 
     void trayTracksManualTag()
@@ -192,6 +217,81 @@ private Q_SLOTS:
         saveUpdateSource(path, {});
         daemon.ReloadState();
         QCOMPARE(model->item(path)->version, row.metadataVersion);
+    }
+
+    void supersededDownload_data()
+    {
+        QTest::addColumn<QString>("change");
+        QTest::newRow("channel") << QStringLiteral("channel");
+        QTest::newRow("file") << QStringLiteral("file");
+        QTest::newRow("retryable error") << QStringLiteral("retry");
+        QTest::newRow("notices only") << QStringLiteral("notices");
+    }
+
+    void supersededDownload()
+    {
+        QFETCH(QString, change);
+        QStandardPaths::setTestModeEnabled(true);
+        QTemporaryDir dir;
+        const QString key = QStringLiteral("During.AppImage");
+        const QString path = dir.filePath(key);
+        QFile installed(path);
+        QVERIFY(installed.open(QIODevice::WriteOnly));
+        installed.write("original");
+        installed.close();
+        QFile asset(dir.filePath(QStringLiteral("Asset.AppImage")));
+        const bool retry = change == QLatin1String("retry");
+        if (!retry) {
+            QVERIFY(asset.open(QIODevice::WriteOnly));
+            asset.write("old channel");
+            asset.close();
+        }
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("beta-");
+        saveUpdateSource(path, source);
+        UpdateDaemon daemon;
+        auto *model = daemon.findChild<TrayModel *>();
+        auto *manager = daemon.findChild<AppImageUpdateManager *>();
+        QVERIFY(model && manager);
+        model->upsert(item(path, key, QStringLiteral("1")));
+        saveCheckResult(key, { UpdateState::UpdateAvailable, QStringLiteral("beta-2"),
+                              QUrl::fromLocalFile(asset.fileName()).toString(), QStringLiteral("1"), {},
+                              updateContext(path, source) });
+        daemon.ReloadState();
+        QCOMPARE(model->updateCount(), 1);
+        QSignalSpy done(manager, &AppImageUpdateManager::downloadFinished);
+        daemon.updateAll();
+        QCOMPARE(model->updatingCount(), 1);
+        if (change == QLatin1String("file")) {
+            QVERIFY(installed.open(QIODevice::WriteOnly));
+            installed.write("replacement");
+            installed.close();
+        } else if (!retry) {
+            if (change == QLatin1String("notices"))
+                source.releaseOnly = true;
+            else
+                source.tagPrefix = QStringLiteral("stable-");
+            saveUpdateSource(path, source);
+            saveCheckResult(key, {});
+            daemon.ReloadState();
+        }
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!done.first().at(1).toBool());
+        QCOMPARE(done.first().at(2).toBool(), !retry);
+        QCOMPARE(model->updateCount(), retry ? 1 : 0);
+        QCOMPARE(model->item(path)->url.isEmpty(), !retry);
+        QCOMPARE(loadCheckResults().contains(key), retry);
+        if (!retry) {
+            daemon.ReloadState();
+            daemon.updateAll();
+            QCOMPARE(model->updatingCount(), 0);
+            QCOMPARE(done.size(), 1);
+        }
+        QVERIFY(installed.open(QIODevice::ReadOnly));
+        QCOMPARE(installed.readAll(), change == QLatin1String("file") ? QByteArray("replacement") : QByteArray("original"));
+        QVERIFY(loadUpdateSource(path).installedTag.isEmpty());
+        saveCheckResult(key, {});
+        saveUpdateSource(path, {});
     }
 
     void trayModel_updatesFirst()

@@ -28,6 +28,9 @@ APPIMAGEMANAGER_EXPORT QUrl releaseListUrl(const QString &updateInfo, bool filte
 // GitHub's release list can mix channels and creation order need not be publication order.
 QList<QJsonObject> filteredReleases(const QJsonArray &entries, const UpdateSource &source);
 
+// Compare the release with the file metadata and any known installed tag.
+APPIMAGEMANAGER_EXPORT bool isNewerRelease(const QString &tag, const QString &metadata, const UpdateSource &source);
+
 // From the release list (newest first): drafts and (unless allowed) pre-releases dropped,
 // then every release newer than the installed one, stopping at installedTag. Nothing newer
 // (or the installed version unknown): just the newest release.

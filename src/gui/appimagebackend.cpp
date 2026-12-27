@@ -65,6 +65,8 @@ void AppImageBackend::startMetadataLoad()
 void AppImageBackend::onMetadataReady(const AppImageInfo &info)
 {
     m_info = info;
+    if (m_isInstalled)
+        m_info.version = trackedVersion(info.version, loadUpdateSource(m_appImagePath));
     m_info.originalName = QFileInfo(m_appImagePath).fileName();
 
     if (!info.iconData.isEmpty())
@@ -136,7 +138,7 @@ void AppImageBackend::findInstalledCopy()
 
         const QString mine = normalizeVersion(m_info.version);
         const QString theirs = normalizeVersion(m_existingInfo.version);
-        if (mine.isEmpty() || theirs.isEmpty())
+        if (!hasUsableVersion(mine) || !hasUsableVersion(theirs))
             m_existingState = VersionUnknown;
         else if (mine == theirs)
             m_existingState = SameVersion;
@@ -355,10 +357,6 @@ bool AppImageBackend::finishReplace()
     if (m_existingSameFile)
         return m_oldHadLink;
 
-    if (isPinned(m_existingPath)) {
-        setPinned(m_appImagePath, true);
-        setPinned(m_existingPath, false);
-    }
     saveEnvironment(m_appImagePath, loadEnvironment(m_existingPath));
     saveEnvironment(m_existingPath, {});
     setConfigFolderName(m_appImagePath, configFolderName(m_existingPath));

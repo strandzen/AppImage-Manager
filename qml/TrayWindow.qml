@@ -169,6 +169,7 @@ Window {
                             icon.source: row.modelData.icon || "application-x-executable"
                             icon.width: Kirigami.Units.iconSizes.medium
                             icon.height: Kirigami.Units.iconSizes.medium
+                            textFormat: Text.PlainText
                             title: row.modelData.name ?? ""
                             subtitle: {
                                 const d = row.modelData
