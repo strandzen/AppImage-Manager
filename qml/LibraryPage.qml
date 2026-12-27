@@ -24,6 +24,7 @@ Kirigami.Page {
     readonly property int stateNoSource: 3
     readonly property int stateFailed: 4
     readonly property int statePinned: 6
+    readonly property int stateReleaseOnly: 7
 
     // The summary on the right while nothing is selected (Settings → General → Overview).
     readonly property bool overviewShown: AppSettings.showOverview && listView.currentIndex < 0
@@ -36,6 +37,7 @@ Kirigami.Page {
         switch (state) {
         case stateUpdateAvailable:
             return version ? i18nc("old → new version", "%1 → %2", version, newVersion) : newVersion
+        case stateReleaseOnly: return i18n("GitHub %1 · Release alerts only", newVersion)
         case stateUpToDate: return withVersion(i18n("Up to date"))
         case stateNoSource: return withVersion(i18n("No update source"))
         case statePinned:   return withVersion(i18nc("app is never updated", "Pinned"))
@@ -51,6 +53,7 @@ Kirigami.Page {
         case stateFailed:          return i18np("1 check failed", "%1 checks failed", count)
         case stateUpToDate:        return i18np("1 up to date", "%1 up to date", count)
         case stateNoSource:        return i18np("1 without an update source", "%1 without an update source", count)
+        case stateReleaseOnly:     return i18np("1 release alert subscription", "%1 release alert subscriptions", count)
         case statePinned:          return i18np("1 pinned (never updated)", "%1 pinned (never updated)", count)
         default:                   return i18np("1 not checked yet", "%1 not checked yet", count)
         }
@@ -61,6 +64,7 @@ Kirigami.Page {
         case stateFailed:          return i18n("Check failed")
         case stateUpToDate:        return i18n("Up to date")
         case stateNoSource:        return i18n("No update source")
+        case stateReleaseOnly:     return i18n("Release alerts only")
         case statePinned:          return i18nc("app is never updated", "Pinned")
         default:                   return i18n("Not checked yet")
         }
@@ -134,9 +138,16 @@ Kirigami.Page {
 
     Connections {
         target: proxyModel
-        function onDataChanged(topLeft, bottomRight) {
+        function onDataChanged(topLeft, bottomRight, roles) {
             if (listView.currentIndex >= topLeft.row && listView.currentIndex <= bottomRight.row) {
-                pageRoot.refreshCurrentItemAt(listView.currentIndex)
+                // Progress updates do not change source, sandbox or backup settings.
+                if (roles.length === 1 && roles[0] === AppImageListModel.UpdateProgressRole) {
+                    const index = proxyModel.index(listView.currentIndex, 0)
+                    pageRoot.currentItem = Object.assign({}, pageRoot.currentItem,
+                        { updateProgress: proxyModel.data(index, roles[0]) })
+                } else {
+                    pageRoot.refreshCurrentItemAt(listView.currentIndex)
+                }
                 // Data update (metadata loaded, update check etc.) — sync immediately, no animation
                 pageRoot.displayedItem = pageRoot.currentItem
             }
@@ -427,10 +438,17 @@ Kirigami.Page {
                                 horizontalPadding: Kirigami.Units.largeSpacing
 
                                 // Why a check failed, on hover.
-                                Controls.ToolTip.text: model.updateReason
-                                Controls.ToolTip.visible: hovered && model.updateState === pageRoot.stateFailed
-                                                          && model.updateReason !== ""
-                                Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+                                Controls.ToolTip {
+                                    visible: parent.hovered && model.updateState === pageRoot.stateFailed
+                                             && model.updateReason !== ""
+                                    delay: Kirigami.Units.toolTipDelay
+                                    text: model.updateReason
+                                    contentItem: Controls.Label {
+                                        text: model.updateReason
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
 
                                 contentItem: RowLayout {
                                     spacing: Kirigami.Units.largeSpacing
@@ -473,6 +491,7 @@ Kirigami.Page {
                                             }
                                             Controls.Label {
                                                 Layout.fillWidth: true
+                                                textFormat: Text.PlainText
                                                 text: pageRoot.rowStatus(model.version, model.updateState,
                                                                          model.updateVersion, model.olderCopyOf)
                                                 elide: Text.ElideRight
@@ -543,6 +562,7 @@ Kirigami.Page {
 
                 readonly property int total: listModel.updateCount + listModel.upToDateCount + listModel.failedCount
                                              + listModel.notCheckedCount + listModel.noSourceCount
+                                             + listModel.releaseOnlyCount + listModel.pinnedCount
 
                 Item { implicitHeight: Kirigami.Units.largeSpacing }
 
@@ -573,6 +593,7 @@ Kirigami.Page {
                         { state: pageRoot.stateUpToDate,        count: listModel.upToDateCount,   icon: "checkmark" },
                         { state: pageRoot.stateNotChecked,      count: listModel.notCheckedCount, icon: "dialog-question" },
                         { state: pageRoot.stateNoSource,        count: listModel.noSourceCount,   icon: "action-unavailable-symbolic" },
+                        { state: pageRoot.stateReleaseOnly,     count: listModel.releaseOnlyCount, icon: "notifications" },
                         { state: pageRoot.statePinned,          count: listModel.pinnedCount,     icon: "pin" },
                     ].filter(entry => entry.count > 0)
 
@@ -955,6 +976,8 @@ Kirigami.Page {
                             return i18n("Updating to %1…", item.updateVersion ?? "")
                         switch (item.updateState) {
                         case pageRoot.stateUpdateAvailable: return i18n("Version %1 is available", item.updateVersion ?? "")
+                        case pageRoot.stateReleaseOnly:
+                            return i18n("GitHub %1 · Release alerts only", item.updateVersion ?? "")
                         case pageRoot.stateUpToDate:
                             return checked !== "" ? i18n("Up to date · checked %1", checked) : i18n("Up to date")
                         case pageRoot.stateFailed:
@@ -980,6 +1003,7 @@ Kirigami.Page {
                             readonly property bool isKey: index % 2 === 0
                             Layout.alignment: Qt.AlignTop | (isKey ? Qt.AlignRight : Qt.AlignLeft)
                             Layout.fillWidth: !isKey
+                            textFormat: Text.PlainText
                             text: isKey ? row[0] : row[1]
                             color: isKey ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.textColor
                             wrapMode: isKey ? Text.NoWrap : Text.Wrap
@@ -1005,6 +1029,7 @@ Kirigami.Page {
                         }
                         Controls.Label {
                             Layout.fillWidth: true
+                            textFormat: Text.PlainText
                             text: detailsGrid.updateStatus
                             wrapMode: Text.Wrap
                             color: detailsGrid.item.updateState === pageRoot.stateUpdateAvailable
@@ -1013,6 +1038,11 @@ Kirigami.Page {
                                    ? Kirigami.Theme.neutralTextColor
                                    : (detailsGrid.item.updateSourceLabel ?? "") !== "" ? Kirigami.Theme.disabledTextColor
                                                                                       : Kirigami.Theme.textColor
+                        }
+                        Kirigami.UrlButton {
+                            visible: (detailsGrid.item.releasePage ?? "") !== ""
+                            url: detailsGrid.item.releasePage ?? ""
+                            text: i18n("View Release")
                         }
                         Kirigami.LinkButton {
                             visible: detailsGrid.item.updateState === pageRoot.stateNoSource

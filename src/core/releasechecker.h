@@ -2,7 +2,10 @@
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #pragma once
 
+#include <stop_token>
+
 #include <QJsonArray>
+#include "updatesource.h"
 #include <QObject>
 #include <QString>
 #include <QUrl>
@@ -17,7 +20,8 @@ class QNetworkReply;
 //   gh-releases-zsync|owner|repo|tag|pattern  GitHub Releases API (Atom feed fallback)
 //   forgejo-releases|host|owner|repo           Codeberg/Forgejo/Gitea API (same release JSON)
 //   direct|url                                 HEAD request; Last-Modified (else ETag) is the build
-// Emits checkFinished exactly once with one of four Result values:
+// Emits checkFinished exactly once with one of these Result values:
+//   ReleaseOnly     — GitHub tag for display, no downloadable update
 //   UpdateAvailable — newer release/build; url is a .zsync or .AppImage download
 //   UpToDate        — remote version is equal to or older than the installed one
 //   NetworkFailed   — QNetworkReply reported an error (no connectivity, timeout, HTTP error)
@@ -27,7 +31,7 @@ class APPIMAGEMANAGER_EXPORT ReleaseChecker : public QObject
 {
     Q_OBJECT
 public:
-    enum class Result { UpdateAvailable, UpToDate, NetworkFailed, Failed };
+    enum class Result { UpdateAvailable, UpToDate, NetworkFailed, Failed, ReleaseOnly };
     Q_ENUM(Result)
 
     explicit ReleaseChecker(QNetworkAccessManager *nam, QObject *parent = nullptr);
@@ -50,6 +54,11 @@ public:
     // numbers equals localFileName's wins; otherwise the pick is ambiguous and empty is returned.
     static QString pickAsset(const QJsonArray &assets, const QString &pattern,
                              const QString &localFileName, const QString &cpuArch);
+    // Blocking. Called on a worker only when the user asks to identify a local file.
+    // Empty unless GitHub publishes a matching SHA-256 for exactly one release tag.
+    static QString matchInstalledTag(const QString &path, const QByteArray &json, const UpdateSource &source,
+                                     std::stop_token stop = {});
+
     // Whether an asset name fits the given CPU architecture (QSysInfo::currentCpuArchitecture()).
     static bool matchesArchitecture(const QString &assetName, const QString &cpuArch);
     // The newest release's tag in a GitHub releases.atom feed (from the entry's link, else its
@@ -75,6 +84,6 @@ private:
     QString m_filePath;
     QString m_fileName;
     QString m_currentVersion;
-    QString m_installedTag;
+    UpdateSource m_source;
     QString m_error;
 };

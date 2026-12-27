@@ -11,6 +11,8 @@
 #include <QAbstractListModel>
 #include <QDateTime>
 #include <QHash>
+#include <QSet>
+#include <stop_token>
 #include <QThreadPool>
 #include <QtQml/qqmlregistration.h>
 
@@ -39,6 +41,7 @@ class APPIMAGEMANAGER_EXPORT AppImageListModel : public QAbstractListModel
     Q_PROPERTY(int  notCheckedCount READ notCheckedCount  NOTIFY stateSummaryChanged)
     Q_PROPERTY(int  noSourceCount   READ noSourceCount    NOTIFY stateSummaryChanged)
     Q_PROPERTY(int  pinnedCount     READ pinnedCount      NOTIFY stateSummaryChanged)
+    Q_PROPERTY(int  releaseOnlyCount READ releaseOnlyCount NOTIFY stateSummaryChanged)
     Q_PROPERTY(QString totalSizeText READ totalSizeText   NOTIFY stateSummaryChanged)
     // "14:02", "yesterday 14:02", …; empty when never checked (here or by the daemon).
     Q_PROPERTY(QString lastCheckTime READ lastCheckTime   NOTIFY stateSummaryChanged)
@@ -83,11 +86,13 @@ private:
         QString   filePath;
         QDateTime addedDate;
         AppImageInfo info;
+        QString metadataVersion; // before a user-supplied release tag
         QString cachedIconSource    = QStringLiteral("application-x-executable");
         QString cachedFormattedSize;
         QString cachedDisplayName;
         QString cachedDescription;
         QString updateVersion;
+        QString updateContext;
         QString updateUrl;  // .zsync control file or direct .AppImage
         int  updateState     = 0;  // UpdateState; UpdateAvailable keeps updateVersion/updateUrl
         QString updateReason;
@@ -98,11 +103,14 @@ private:
         bool isUpdating      = false;
         int  updateProgress  = 0;
         bool metadataLoaded  = false;
+        quint64 readId = 0;
         bool hasDesktopLink  = false;
     };
 
 public:
-    explicit AppImageListModel(AppImageIconProvider *iconProvider, QObject *parent = nullptr);
+    // A supplied network manager must outlive the model.
+    explicit AppImageListModel(AppImageIconProvider *iconProvider, QObject *parent = nullptr,
+                               QNetworkAccessManager *network = nullptr);
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
@@ -119,6 +127,7 @@ public:
     int  notCheckedCount() const { return m_notCheckedCount; }
     int  noSourceCount()   const { return m_noSourceCount; }
     int  pinnedCount()     const { return m_pinnedCount; }
+    int  releaseOnlyCount() const { return m_releaseOnlyCount; }
     QString totalSizeText() const;
     QString lastCheckTime() const;
     int  sectionMode() const { return m_sectionMode; }
@@ -150,16 +159,22 @@ public:
     Q_INVOKABLE void checkForUpdates();
     Q_INVOKABLE void downloadUpdate(int row);
     // Per-AppImage update source (see core/updatesource.h).
-    // Returns { input, type, prerelease, embedded, embeddedLabel }: input as the user would type
+    // Returns the source options and embedded information: input as the user would type
     // it, type "" (built-in) / "github" / "forgejo" / "zsync" / "url", embedded the AppImage's own
     // update info and embeddedLabel its description.
     Q_INVOKABLE QVariantMap updateSource(int row) const;
     // input: anything parseUpdateSourceInput() accepts, or empty to clear; type "" auto-detects.
     // Returns false when the input is unusable. On success the row's update state resets (run
     // checkForUpdates to re-check).
-    Q_INVOKABLE bool setUpdateSource(int row, const QString &input, const QString &type, bool prerelease);
+    Q_INVOKABLE bool setUpdateSource(int row, const QString &input, const QString &type, bool prerelease,
+                                      const QVariantMap &options = {});
     // Live feedback for the dialog: { valid, type, label } ("Codeberg · owner/repo").
     Q_INVOKABLE QVariantMap describeUpdateSourceInput(const QString &input, const QString &type) const;
+    // Suggest an installed GitHub tag without saving anything. The request id lets
+    // the dialog ignore late replies if the source or selection changes.
+    Q_INVOKABLE void cancelTagMatch(int request);
+    Q_INVOKABLE int findInstalledTag(const QString &path, const QString &input, bool prerelease,
+                                    const QString &prefix, const QString &pattern);
     // Launch environment (see core/launchenvironment.h) as "KEY=value" lines.
     Q_INVOKABLE QString environment(int row) const;
     // Saves the lines and rewrites the app menu entry. Returns the invalid 1-based line numbers
@@ -190,6 +205,7 @@ private Q_SLOTS:
     void reloadStoredResults();
 
 Q_SIGNALS:
+    void installedTagReady(int requestId, const QString &tag, const QString &error);
     // notes: [{ tag, name, body (Markdown), url, date, prerelease }], newest first.
     // pageUrl: the repository's releases page. error: why it failed, in words.
     void releaseNotesReady(const QString &filePath, const QVariantList &notes, const QString &pageUrl,
@@ -204,6 +220,10 @@ Q_SIGNALS:
     void openUninstallWindow(const QString &filePath);
 
 private:
+    int m_tagRequest = 0;
+    std::stop_source m_tagStop;
+    void queueMetadata(const QSet<QString> &paths);
+    void finishLoad();
     void loadMetadataForRow(int row);
     void applyMetadata(int row, const AppImageInfo &info);
     int  findRowByPath(const QString &path) const;
@@ -231,6 +251,7 @@ private:
     static QString addedGroup(const QDateTime &added);
 
     AppImageIconProvider  *m_iconProvider;
+    quint64 m_notesRequest = 0;
     QNetworkAccessManager *m_network;
     AppImageUpdateManager *m_updateManager;
     DownloadWatcher       *m_downloadWatcher;
@@ -239,6 +260,8 @@ private:
     int                    m_updateCount   = 0;
     int                    m_pendingLoads  = 0;
     int                    m_generation   = 0;
+    QSet<QString>          m_queuedMetadata;
+    quint64                m_nextRead = 0;
     QHash<QString, CheckResult> m_results; // shared check results by file name
     QDateTime              m_lastCheck;
     int                    m_upToDateCount   = 0;
@@ -246,6 +269,7 @@ private:
     int                    m_notCheckedCount = 0;
     int                    m_noSourceCount   = 0;
     int                    m_pinnedCount     = 0;
+    int                    m_releaseOnlyCount = 0;
     qint64                 m_totalSize       = 0;
     int                    m_sectionMode     = 0;
     int                    m_checkDone  = 0;

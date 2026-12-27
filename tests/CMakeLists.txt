@@ -72,7 +72,7 @@ target_include_directories(tst_desktoplink PRIVATE
 # and the itemData bulk-fetch helper.
 ecm_add_test(tst_appimagelistmodel.cpp
     TEST_NAME tst_appimagelistmodel
-    LINK_LIBRARIES Qt6::Test Qt6::Quick appimagemanager_qml
+    LINK_LIBRARIES Qt6::Test Qt6::Quick KF6::CoreAddons appimagemanager_qml
     NAME_PREFIX "appimagemanager-"
     GUI
 )

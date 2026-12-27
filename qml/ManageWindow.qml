@@ -118,6 +118,7 @@ Kirigami.ApplicationWindow {
 
                 Controls.Label {
                     Layout.alignment: Qt.AlignHCenter
+                    textFormat: Text.PlainText
                     text: [backend.appVersion, backend.appSize > 0 ? backend.formattedSize : ""]
                           .filter(s => s !== "").join(" · ")
                     visible: text !== ""
@@ -127,6 +128,7 @@ Kirigami.ApplicationWindow {
                 // Another copy of this app is already installed.
                 Controls.Label {
                     Layout.alignment: Qt.AlignHCenter
+                    textFormat: Text.PlainText
                     visible: !backend.isInstalled && backend.existingState !== AppImageBackend.NotInstalled
                     font: Kirigami.Theme.smallFont
                     text: {
@@ -364,6 +366,7 @@ Kirigami.ApplicationWindow {
             Controls.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
                 text: {
                     switch (replaceDialog.existing) {
                     case AppImageBackend.ThisNewer:

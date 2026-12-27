@@ -1618,12 +1618,6 @@ msgstr ""
 msgid "Include pre-releases"
 msgstr ""
 
-#: qml/UpdateSourceDialog.qml:190
-msgid ""
-"That cannot be used as an update source. Enter owner/repo, a repository URL, "
-"or a download URL."
-msgstr ""
-
 #: qml/UpdateSourceDialog.qml:201
 msgid ""
 "The release file matching this computer's architecture is downloaded. Delta "
@@ -1907,4 +1901,121 @@ msgstr ""
 #: data/plasmoid/contents/ui/main.qml:389
 msgid ""
 "It starts when you log in. To start it now, run: appimagemanager --daemon"
+msgstr ""
+
+#: src/core/releasechecker.cpp:183
+msgid "No matching asset for %1 in release %2 on this computer"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:275
+msgid "Tag prefix (optional)"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:281
+msgid "All tags"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:286
+msgid "Asset filename or glob (optional)"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:293
+msgid "For example, MyApp-*-x86_64.AppImage"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:356
+msgid ""
+"The filename must match exactly, including case. Use * for any text or ? for "
+"one character. A missing match fails the check."
+msgstr ""
+
+#: src/core/updatedaemon.cpp:587
+msgid "New GitHub release for %1"
+msgstr ""
+
+#: src/core/updatedaemon.cpp:590 qml/LibraryPage.qml:1045
+#: qml/TrayWindow.qml:209 data/plasmoid/contents/ui/main.qml:375
+msgid "View Release"
+msgstr ""
+
+#: src/gui/appimagelistmodel.cpp:542
+msgctxt "list section"
+msgid "Release alerts only"
+msgstr ""
+
+#: qml/LibraryPage.qml:40 qml/LibraryPage.qml:980 qml/TrayWindow.qml:195
+#: data/plasmoid/contents/ui/main.qml:360
+msgid "GitHub %1 · Release alerts only"
+msgstr ""
+
+#: qml/LibraryPage.qml:56
+msgid "1 release alert subscription"
+msgid_plural "%1 release alert subscriptions"
+msgstr[0] ""
+msgstr[1] ""
+
+#: qml/LibraryPage.qml:67
+msgid "Release alerts only"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:272
+msgid "Release notifications only"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:354
+msgid ""
+"Show the latest GitHub release and a link to it. This app is excluded from "
+"downloads and Update All."
+msgstr ""
+
+#: src/gui/appimagelistmodel.cpp:1105
+msgid "No unique file match. Enter the installed tag manually."
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:164
+msgid "SHA-256 matched. Save to use this tag."
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:303
+msgid "Installed release tag (optional)"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:309
+msgid "For example, v1.2.0"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:320
+msgid "Matching…"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:320
+msgid "Match File"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:343
+msgid ""
+"Could not save. Check the source and tag prefix, or reopen the dialog if the "
+"file changed."
+msgstr ""
+
+#: src/core/releasechecker.cpp:179
+msgid "Multiple AppImages match release %1. Narrow the asset filename or glob."
+msgstr ""
+
+#: src/gui/appimagebackend.cpp:224
+msgid "The installed copy changed. Reopen this file before replacing it."
+msgstr ""
+
+#: src/gui/appimagelistmodel.cpp:1141
+msgid "The update source or file changed. Reopen the release notes."
+msgstr ""
+
+#: src/gui/appimagebackend.cpp:381
+msgid ""
+"The new file was installed. The previous file changed, so it was left in "
+"place."
+msgstr ""
+
+#: qml/UpdateCheckToast.qml:44
+msgid "Update check finished"
 msgstr ""

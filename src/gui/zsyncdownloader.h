@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #pragma once
 
+#include <functional>
 #include <QByteArray>
 #include <QFile>
 #include <QList>
@@ -50,6 +51,10 @@ public:
     ZsyncDownloader(QNetworkAccessManager *nam, const QString &localFile, const QUrl &zsyncUrl,
                     const QString &outFile, QObject *parent = nullptr);
     void start();
+    void requireSiblingTarget() { m_requireSibling = true; }
+    static bool isSiblingTarget(const QUrl &control, const QUrl &target);
+    // The owner can invalidate an offer while blocks are being matched.
+    void setRequestGuard(std::function<bool()> guard) { m_canRequest = std::move(guard); }
 
     // Known once the control file is read; for a full download when this one fails.
     QUrl targetUrl() const { return m_targetUrl; }
@@ -69,6 +74,8 @@ private:
     void verify();
     void fail(const QString &why);
 
+    bool m_requireSibling = false;
+    std::function<bool()> m_canRequest;
     QNetworkAccessManager *m_nam;
     QString m_localFile;
     QUrl m_zsyncUrl;

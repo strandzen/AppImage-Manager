@@ -217,6 +217,15 @@ ZsyncDownloader::ZsyncDownloader(QNetworkAccessManager *nam, const QString &loca
 {
 }
 
+// A filtered GitHub sidecar describes the adjacent binary in the same release.
+// Compare the original asset URLs before any HTTP redirect to a storage host.
+bool ZsyncDownloader::isSiblingTarget(const QUrl &control, const QUrl &target)
+{
+    const auto url = control.adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment).toEncoded();
+    return url.toLower().endsWith(".appimage.zsync")
+        && target == QUrl::fromEncoded(url.chopped(6));
+}
+
 void ZsyncDownloader::start()
 {
     QNetworkRequest request(m_zsyncUrl);
@@ -234,6 +243,10 @@ void ZsyncDownloader::start()
             return;
         }
         m_targetUrl = m_zsyncUrl.resolved(QUrl(m_control.url));
+        if (m_requireSibling && !isSiblingTarget(m_zsyncUrl, m_targetUrl)) {
+            fail(QStringLiteral("control file targets a different release asset"));
+            return;
+        }
         onControlFetched();
     });
 }
@@ -305,6 +318,10 @@ void ZsyncDownloader::onBlocksMatched(const QVector<qint64> &found)
 void ZsyncDownloader::fetchNextRanges()
 {
     while (!m_failed && m_running < kParallelRanges && !m_ranges.isEmpty()) {
+        if (m_canRequest && !m_canRequest()) {
+            fail(QStringLiteral("update superseded"));
+            return;
+        }
         // One range per request: no multipart responses to take apart.
         const auto range = m_ranges.takeFirst();
         const QByteArray header = "bytes=" + QByteArray::number(range.first) + '-' + QByteArray::number(range.second);

@@ -8,7 +8,7 @@
 // Undo for updates: an update keeps the file it replaced as
 // <folder of the AppImage>/.previous/<file name> (one per AppImage, replaced by the next
 // update). Its version and installed release tag are in appimagemanagerrc
-// [Previous][<file name>] (Version, Tag).
+// [Previous][<file name>] (Version, Tag, FileIdentity, OwnerIdentity). A detached backup cannot be restored.
 
 // <folder>/.previous/<file name>, whether or not it exists.
 APPIMAGEMANAGER_EXPORT QString previousFilePath(const QString &filePath);
@@ -19,11 +19,12 @@ APPIMAGEMANAGER_EXPORT bool hasPrevious(const QString &filePath);
 // Moves oldFile (the replaced AppImage) to the .previous folder, remembering its version
 // and the installed tag the AppImage had before the update. Returns false if it could not
 // be moved (oldFile is then left as it is).
-APPIMAGEMANAGER_EXPORT bool keepPrevious(const QString &filePath, const QString &oldFile, const QString &version);
+APPIMAGEMANAGER_EXPORT bool keepPrevious(const QString &filePath, const QString &oldFile, const QString &version,
+                                         const QString &installedTag);
 
 // Swaps the AppImage with the kept one (so restoring can be undone the same way), along
 // with their versions and installed tags. currentVersion: the version being put aside.
 APPIMAGEMANAGER_EXPORT bool restorePrevious(const QString &filePath, const QString &currentVersion);
 
-// Forgets the kept copy (the file itself is not touched).
+// Forget a removed backup. If the file remains, detach it from the name.
 APPIMAGEMANAGER_EXPORT void forgetPrevious(const QString &filePath);
