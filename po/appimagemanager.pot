@@ -1908,3 +1908,80 @@ msgstr ""
 msgid ""
 "It starts when you log in. To start it now, run: appimagemanager --daemon"
 msgstr ""
+
+#: src/core/releasechecker.cpp:180
+msgid "No matching asset for %1 in release %2 on this computer"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:202
+msgid "Tag prefix (optional)"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:206
+msgid "All tags"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:211
+msgid "Asset filename or glob (optional)"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:217
+msgid "For example, MyApp-*-x86_64.AppImage"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:239
+msgid ""
+"The filename must match exactly, including case. Use * for any text or ? for "
+"one character. A missing match fails the check."
+msgstr ""
+
+#: src/core/updatedaemon.cpp:563
+msgid "New GitHub release for %1"
+msgstr ""
+
+#: src/core/updatedaemon.cpp:566 qml/LibraryPage.qml:1037
+#: qml/TrayWindow.qml:209 data/plasmoid/contents/ui/main.qml:375
+msgid "View Release"
+msgstr ""
+
+#: src/gui/appimagelistmodel.cpp:536
+msgctxt "list section"
+msgid "Release alerts only"
+msgstr ""
+
+#: qml/LibraryPage.qml:40 qml/LibraryPage.qml:973 qml/TrayWindow.qml:195
+#: data/plasmoid/contents/ui/main.qml:360
+msgid "GitHub %1 · Release alerts only"
+msgstr ""
+
+#: qml/LibraryPage.qml:56
+msgid "1 release alert subscription"
+msgid_plural "%1 release alert subscriptions"
+msgstr[0] ""
+msgstr[1] ""
+
+#: qml/LibraryPage.qml:67
+msgid "Release alerts only"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:199
+msgid "Release notifications only"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:237
+msgid ""
+"Show the latest GitHub release and a link to it. This app is excluded from "
+"downloads and Update All."
+msgstr ""
+
+#: src/core/releasechecker.cpp:176
+msgid "Multiple AppImages match release %1. Narrow the asset filename or glob."
+msgstr ""
+
+#: src/gui/appimagelistmodel.cpp:1078
+msgid "The update source or file changed. Reopen the release notes."
+msgstr ""
+
+#: qml/UpdateCheckToast.qml:44
+msgid "Update check finished"
+msgstr ""

@@ -2,13 +2,16 @@
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #pragma once
 
+#include "../core/checkresults.h"
+#include "../core/updatesource.h"
+#include "appimagemanager_qml_export.h"
 #include <QHash>
 #include <QObject>
 #include <QTimer>
+#include <QUrl>
 #include <QQueue>
 
 class QNetworkAccessManager;
-class QUrl;
 
 // Handles update checking (release sources via ReleaseChecker — GitHub, Forgejo/Codeberg, direct
 // URL — and plain zsync|, after applying the user's per-AppImage source from updatesource.h) and
@@ -18,24 +21,23 @@ class QUrl;
 //
 // Lifecycle:
 //   1. Call checkForUpdates(items) to start a batch check.
-//      Up to 6 items are checked at once; updateFound is emitted for each available update.
+//      Up to 6 items are checked at once.
 //      checkFinished is emitted when all checks resolve, or with -1 when none finished for 30 s.
 //   2. Call downloadUpdate(...) per file to start a zsync or plain HTTP download.
 //      downloadProgress emits as bytes arrive; downloadFinished on exit.
 //
 // Thread: all signals are emitted on the main thread.
-class AppImageUpdateManager : public QObject
+class APPIMAGEMANAGER_EXPORT AppImageUpdateManager : public QObject
 {
     Q_OBJECT
 public:
-    enum class CheckResult { UpToDate, UpdateAvailable, Failed };
-
     struct CheckItem {
         QString filePath;
         QString updateInfo;
         QString currentVersion;
         QString displayName;
         QString appIconId;
+        QString context = {};
     };
 
     explicit AppImageUpdateManager(QNetworkAccessManager *nam, QObject *parent = nullptr);
@@ -51,7 +53,8 @@ public:
                         const QString &url,
                         const QString &displayName,
                         const QString &appIconId,
-                        const QString &currentVersion = {});
+                        const QString &currentVersion,
+                        const QString &context);
 
 Q_SIGNALS:
     void checkingChanged();
@@ -59,17 +62,16 @@ Q_SIGNALS:
     void checkProgress(int done, int total);
     // updatesFound >= 0: batch complete. -1: timed out.
     void checkFinished(int updatesFound, int networkFailures);
-    void updateFound(const QString &filePath, const QString &newVersion, const QString &url);
-    // Once per checked item of the current batch (after updateFound when there is an update).
-    // reason: why it failed, for people (empty otherwise).
-    void itemChecked(const QString &filePath, AppImageUpdateManager::CheckResult result, const QString &reason);
+    // Once per checked item. Only UpdateAvailable carries a download URL.
+    void itemChecked(const QString &filePath, const CheckResult &result);
     void downloadProgress(const QString &filePath, int percent);
     // success=true: new file is in place; success=false: old file preserved.
-    void downloadFinished(const QString &filePath, bool success);
+    // Superseded offers must be discarded, even when a retry would otherwise be possible.
+    void downloadFinished(const QString &filePath, bool success, bool superseded);
 
 private:
     void checkZsyncItem(const CheckItem &item, quint64 batch);
-    void finishOneCheck(bool foundUpdate, bool networkFailed = false);
+    void finishOneCheck(bool networkFailed = false);
     void startFullHttpDownload(const QString &filePath,
                                const QString &zsyncUrl,
                                const QString &displayName,
@@ -86,12 +88,20 @@ private:
                                  const QString &appIconId);
 
     void checkNextItem();
+    bool downloadCurrent(const QString &filePath) const;
+    void downloadFailed(const QString &filePath);
 
-    QHash<QString, QString> m_replacedVersion;  // file path → version being updated
+    struct InstalledFile {
+        QString version;
+        QString context;
+        UpdateSource source;
+        QUrl control = {};
+    };
+    QHash<QString, InstalledFile> m_replaced;
 
     QNetworkAccessManager *m_nam;
     int m_pendingChecks    = 0;
-    int m_updatesFound     = 0;
+    QHash<QString, QString> m_offers; // path -> context at check time
     int m_networkFailures  = 0;
     int m_checkTotal       = 0;
     QTimer m_timeoutTimer;

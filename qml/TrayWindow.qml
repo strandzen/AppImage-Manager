@@ -19,6 +19,7 @@ Window {
     readonly property int stateFailed: 4
     readonly property int stateUpdating: 5
     readonly property int statePinned: 6
+    readonly property int stateReleaseOnly: 7
 
     readonly property bool busy: trayModel.checking || trayModel.updatingCount > 0
 
@@ -162,29 +163,55 @@ Window {
                             color: Kirigami.Theme.disabledTextColor
                         }
 
-                        Kirigami.IconTitleSubtitle {
+                        Kirigami.Icon {
+                            visible: !row.isHeader
+                            source: row.modelData.icon || "application-x-executable"
+                            implicitWidth: Kirigami.Units.iconSizes.medium
+                            implicitHeight: Kirigami.Units.iconSizes.medium
+                        }
+                        ColumnLayout {
                             visible: !row.isHeader
                             Layout.fillWidth: true
-                            icon.source: row.modelData.icon || "application-x-executable"
-                            icon.width: Kirigami.Units.iconSizes.medium
-                            icon.height: Kirigami.Units.iconSizes.medium
-                            title: row.modelData.name ?? ""
-                            subtitle: {
-                                const d = row.modelData
-                                switch (d.state) {
-                                case root.stateUpdateAvailable:
-                                    return d.version ? i18nc("old → new version", "%1 → %2", d.version, d.newVersion)
-                                                     : d.newVersion
-                                case root.stateUpdating:     return i18n("Updating to %1…", d.newVersion)
-                                case root.stateUpToDate:     return i18n("Up to date")
-                                case root.stateNoSource:     return i18n("No update source")
-                                case root.statePinned:       return i18nc("app is never updated", "Pinned")
-                                case root.stateFailed:
-                                    return d.reason ? i18n("Check failed: %1", d.reason) : i18n("Check failed")
-                                default:                     return i18n("Not checked yet")
+                            spacing: 0
+                            Controls.Label {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: row.modelData.name ?? ""
+                                elide: Text.ElideRight
+                            }
+                            Controls.Label {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                font: Kirigami.Theme.smallFont
+                                opacity: 0.7
+                                elide: Text.ElideRight
+                                text: {
+                                    const d = row.modelData
+                                    switch (d.state) {
+                                    case root.stateUpdateAvailable:
+                                        return d.version ? i18nc("old → new version", "%1 → %2", d.version, d.newVersion)
+                                                         : d.newVersion
+                                    case root.stateUpdating:     return i18n("Updating to %1…", d.newVersion)
+                                    case root.stateReleaseOnly: return i18n("GitHub %1 · Release alerts only", d.newVersion)
+                                    case root.stateUpToDate:     return i18n("Up to date")
+                                    case root.stateNoSource:     return i18n("No update source")
+                                    case root.statePinned:       return i18nc("app is never updated", "Pinned")
+                                    case root.stateFailed:
+                                        return d.reason ? i18n("Check failed: %1", d.reason) : i18n("Check failed")
+                                    default:                     return i18n("Not checked yet")
+                                    }
                                 }
                             }
-                            reserveSpaceForSubtitle: true
+                        }
+
+                        Controls.ToolButton {
+                            visible: !!row.modelData.releasePage
+                            text: i18n("View Release")
+                            icon.name: "internet-services"
+                            display: Controls.AbstractButton.IconOnly
+                            Controls.ToolTip.text: text
+                            Controls.ToolTip.visible: hovered
+                            onClicked: Qt.openUrlExternally(row.modelData.releasePage)
                         }
 
                         Controls.ProgressBar {

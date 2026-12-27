@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #include "updatesource.h"
+#include "appimageinfo.h"
+#include <QFile>
+#include <sys/stat.h>
 
 #include <KConfigGroup>
 #include <KLocalizedString>
 #include <KSharedConfig>
 
 #include <QFileInfo>
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QUrl>
 
@@ -15,6 +21,35 @@ static KConfigGroup sourceGroup(const QString &filePath)
     KSharedConfig::Ptr config = KSharedConfig::openConfig(QStringLiteral("appimagemanagerrc"));
     config->reparseConfiguration();
     return config->group(QStringLiteral("UpdateSources")).group(QFileInfo(filePath).fileName());
+}
+
+// A cheap change detector for local Linux files, including same-size replacements.
+// Renames and chmod leave these fields unchanged. This is not a content digest.
+QString fileIdentity(const QString &filePath)
+{
+    struct stat st {};
+    if (::stat(QFile::encodeName(filePath).constData(), &st) != 0 || !S_ISREG(st.st_mode))
+        return {};
+    return QStringLiteral("%1:%2:%3:%4:%5").arg(st.st_dev).arg(st.st_ino).arg(st.st_size)
+        .arg(st.st_mtim.tv_sec).arg(st.st_mtim.tv_nsec);
+}
+
+bool hasUsableVersion(const QString &version)
+{
+    return !QVersionNumber::fromString(normalizeVersion(version)).isNull();
+}
+
+QString updateContext(const QString &path, const UpdateSource &source)
+{
+    const QString identity = fileIdentity(path);
+    if (identity.isEmpty())
+        return {};
+    // Avoid copying source URLs (which may contain credentials) into the state file.
+    const QJsonArray fields{identity, updateSourceTypeName(source.type), source.value,
+                            source.prerelease, source.tagPrefix, source.assetPattern, source.installedTag,
+                            source.releaseOnly};
+    const auto data = QJsonDocument(fields).toJson(QJsonDocument::Compact);
+    return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
 }
 
 QString updateSourceTypeName(UpdateSourceType type)
@@ -39,9 +74,9 @@ UpdateSourceType updateSourceTypeFromName(const QString &name)
     return UpdateSourceType::None;
 }
 
-UpdateSource loadUpdateSource(const QString &filePath)
+static UpdateSource readSource(const KConfigGroup &group, const QString &filePath)
 {
-    const KConfigGroup group = sourceGroup(filePath);
+    Q_UNUSED(filePath)
     UpdateSource source;
     source.type = updateSourceTypeFromName(group.readEntry("Type", QString()));
     source.value = group.readEntry("Value", QString());
@@ -54,17 +89,54 @@ UpdateSource loadUpdateSource(const QString &filePath)
     if (source.value.isEmpty())
         source.type = UpdateSourceType::None;
     source.prerelease = group.readEntry("Prerelease", false);
+    if (source.type == UpdateSourceType::GitHub) {
+        source.tagPrefix = group.readEntry("TagPrefix", QString());
+        source.assetPattern = group.readEntry("AssetPattern", QString());
+        source.releaseOnly = group.readEntry("ReleaseOnly", false);
+    }
     source.installedTag = group.readEntry("InstalledTag", QString());
     return source;
+}
+
+UpdateSource loadUpdateSource(const QString &filePath)
+{
+    return readSource(sourceGroup(filePath), filePath);
+}
+
+QHash<QString, QString> currentUpdateContexts(const QStringList &paths)
+{
+    QHash<QString, QString> contexts;
+    if (paths.isEmpty())
+        return contexts;
+    auto config = KSharedConfig::openConfig(QStringLiteral("appimagemanagerrc"));
+    config->reparseConfiguration();
+    const auto sources = config->group(QStringLiteral("UpdateSources"));
+    const auto pins = config->group(QStringLiteral("Pinned"));
+    for (const QString &path : paths) {
+        const QString name = QFileInfo(path).fileName();
+        if (!pins.readEntry(name, false))
+            contexts.insert(path, updateContext(path, readSource(sources.group(name), path)));
+    }
+    return contexts;
 }
 
 void saveUpdateSource(const QString &filePath, const UpdateSource &source)
 {
     KConfigGroup group = sourceGroup(filePath);
     const UpdateSource old = loadUpdateSource(filePath);
-    if (old.type != source.type || old.value != source.value)
+    if (old.type != source.type || old.value != source.value
+        || old.tagPrefix != source.tagPrefix || old.assetPattern != source.assetPattern)
         group.deleteEntry("InstalledTag");
     group.deleteEntry("Repo");
+    if (source.filtersReleases()) {
+        group.writeEntry("TagPrefix", source.tagPrefix);
+        group.writeEntry("AssetPattern", source.assetPattern);
+        group.writeEntry("ReleaseOnly", source.releaseOnly);
+    } else {
+        group.deleteEntry("TagPrefix");
+        group.deleteEntry("AssetPattern");
+        group.deleteEntry("ReleaseOnly");
+    }
     if (source.type == UpdateSourceType::None || source.value.isEmpty()) {
         group.deleteEntry("Type");
         group.deleteEntry("Value");
@@ -234,6 +306,15 @@ QString updateSourceWebUrl(const QString &updateInfo)
     if (kind == QLatin1String("forgejo-releases") && parts.size() >= 4)
         return QStringLiteral("https://%1/%2/%3").arg(parts.at(1), parts.at(2), parts.at(3));
     return {};
+}
+
+QString releasePage(const UpdateSource &source, const QString &tag)
+{
+    if (source.type != UpdateSourceType::GitHub || !source.releaseOnly || tag.isEmpty()
+        || source.value.isEmpty() || parseGitHubRepo(source.value) != source.value)
+        return {};
+    return QStringLiteral("https://github.com/%1/releases/tag/%2")
+        .arg(source.value, QString::fromLatin1(QUrl::toPercentEncoding(tag)));
 }
 
 bool isPinned(const QString &filePath)

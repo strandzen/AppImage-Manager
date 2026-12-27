@@ -18,13 +18,13 @@ static KSharedConfig::Ptr stateConfig()
 static bool isStored(UpdateState state)
 {
     return state == UpdateState::UpToDate || state == UpdateState::UpdateAvailable
-        || state == UpdateState::Failed;
+        || state == UpdateState::Failed || state == UpdateState::ReleaseOnly;
 }
 
 static QStringList toEntry(const CheckResult &result)
 {
     return { QString::number(static_cast<int>(result.state)), result.newVersion, result.url,
-             result.versionAtCheck, result.reason };
+             result.versionAtCheck, result.reason, result.context };
 }
 
 QHash<QString, CheckResult> loadCheckResults()
@@ -41,6 +41,7 @@ QHash<QString, CheckResult> loadCheckResults()
         result.url = entry.at(2);
         result.versionAtCheck = entry.at(3);
         result.reason = entry.value(4);
+        result.context = entry.value(5);
         if (isStored(result.state))
             results.insert(key, result);
     }
@@ -68,6 +69,21 @@ void saveCheckResult(const QString &fileName, const CheckResult &result)
     else
         group.deleteEntry(fileName);
     config->sync();
+}
+
+bool markReleaseSeen(const QString &fileName, const QString &page)
+{
+    // Separate from downloadable updates. The URL includes both repository and tag.
+    KConfigGroup seen = stateConfig()->group(QStringLiteral("ReleaseAnnouncements"));
+    // Remember the API window even if a release is withdrawn or replies
+    // arrive out of order. A previously stored single page reads as one entry.
+    auto pages = seen.readEntry(fileName, QStringList());
+    if (page.isEmpty() || pages.contains(page))
+        return false;
+    pages.prepend(page);
+    seen.writeEntry(fileName, pages.mid(0, 100));
+    seen.sync();
+    return true;
 }
 
 QDateTime loadLastCheck()

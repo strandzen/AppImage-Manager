@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 
 #include "../src/core/appsettings.h"
+#include "../src/gui/appimageupdate.h"
 #include "../src/gui/appimageiconprovider.h"
 #include "../src/gui/appimagelistmodel.h"
 #include "../src/gui/appimagesortfiltermodel.h"
@@ -89,6 +90,51 @@ private Q_SLOTS:
         // still flips to true via the worker path. Wait for scanning → false.
         QTRY_VERIFY_WITH_TIMEOUT(!m_model->isScanning(), 5000);
         QVERIFY(scanningSpy.count() >= 1);
+    }
+
+    void githubOptionsRoundTrip()
+    {
+        writeStub(m_tmp.path(), QStringLiteral("Options.AppImage"), 100);
+        m_model->scan();
+        QTRY_VERIFY(!m_model->isScanning());
+        const QVariantMap options{
+            { QStringLiteral("tagPrefix"), QStringLiteral("dev-") },
+            { QStringLiteral("assetPattern"), QStringLiteral("Editor-*.AppImage") },
+        };
+        auto moved = options;
+        moved.insert(QStringLiteral("filePath"), m_proxy->updateSource(0).value(QStringLiteral("filePath")));
+        QVERIFY(m_model->setUpdateSource(-1, QStringLiteral("o/r"), {}, true, moved));
+        moved.insert(QStringLiteral("filePath"), QStringLiteral("/removed.AppImage"));
+        QVERIFY(!m_proxy->setUpdateSource(0, {}, {}, false, moved));
+        QVERIFY(m_proxy->setUpdateSource(0, QStringLiteral("o/r"), {}, true, options));
+        const auto saved = m_proxy->updateSource(0);
+        for (auto it = options.begin(); it != options.end(); ++it)
+            QCOMPARE(saved.value(it.key()), it.value());
+        QVERIFY(m_proxy->setUpdateSource(0, {}, {}, false));
+        QVERIFY(m_proxy->updateSource(0).value(QStringLiteral("tagPrefix")).toString().isEmpty());
+    }
+
+    void notificationIsNotAnUpdate()
+    {
+        const auto path = writeStub(m_tmp.path(), QStringLiteral("Alert.AppImage"), 100);
+        m_model->scan();
+        QTRY_VERIFY(!m_model->isScanning());
+        QVERIFY(m_proxy->setUpdateSource(0, QStringLiteral("o/r"), {}, false,
+                                         { { QStringLiteral("releaseOnly"), true } }));
+        QVERIFY(m_proxy->updateSource(0).value(QStringLiteral("releaseOnly")).toBool());
+        auto *manager = m_model->findChild<AppImageUpdateManager *>();
+        QVERIFY(manager);
+        manager->itemChecked(path, { UpdateState::ReleaseOnly, QStringLiteral("v2"), {}, {}, {} });
+        QCOMPARE(m_model->releaseOnlyCount(), 1);
+        QCOMPARE(m_model->updateCount(), 0);
+        QVERIFY(!m_model->hasPendingUpdate(0));
+        const auto item = m_model->itemData(0);
+        QVERIFY(!item.value(QStringLiteral("updateAvailable")).toBool());
+        QCOMPARE(item.value(QStringLiteral("releasePage")).toString(), QStringLiteral("https://github.com/o/r/releases/tag/v2"));
+        QSignalSpy downloads(manager, &AppImageUpdateManager::downloadFinished);
+        m_model->downloadUpdate(0);
+        QCOMPARE(downloads.size(), 0);
+        QVERIFY(m_proxy->setUpdateSource(0, {}, {}, false));
     }
 
     void disappearedFile_emitsRowsRemoved()

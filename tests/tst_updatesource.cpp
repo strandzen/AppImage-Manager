@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 
+#include "../src/gui/appimageupdate.h"
 #include "../src/core/releasechecker.h"
 #include "../src/core/launchenvironment.h"
 #include "../src/core/previousversion.h"
@@ -14,6 +15,8 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTest>
 #include <QDir>
@@ -32,6 +35,24 @@ static QJsonArray assets(std::initializer_list<const char *> names)
     }
     return array;
 }
+
+// Exercise real asynchronous replies without contacting GitHub.
+class ReleaseNetwork : public QNetworkAccessManager
+{
+public:
+    QByteArray json;
+    QList<QUrl> requests;
+
+    QNetworkReply *createRequest(Operation op, const QNetworkRequest &request, QIODevice *data) override
+    {
+        requests.append(request.url());
+        const auto url = json.isNull() ? QUrl(QStringLiteral("missing-protocol://failure"))
+            : QUrl::fromEncoded(QByteArray("data:application/json;base64,").append(json.toBase64()));
+        return QNetworkAccessManager::createRequest(op, QNetworkRequest(url), data);
+    }
+};
+
+static QByteArray mixedReleases();
 
 class TstUpdateSource : public QObject
 {
@@ -153,6 +174,396 @@ private Q_SLOTS:
         QCOMPARE(loadUpdateSource(path).type, UpdateSourceType::None);
     }
 
+    void filteredChecks()
+    {
+        const QString path = QStringLiteral("Filter.AppImage");
+        UpdateSource source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("daily.");
+        source.assetPattern = QStringLiteral("To?l*.AppImage");
+        saveUpdateSource(path, source);
+        QCOMPARE(loadUpdateSource(path).tagPrefix, source.tagPrefix);
+        QCOMPARE(loadUpdateSource(path).assetPattern, source.assetPattern);
+
+        ReleaseNetwork network;
+        network.json = mixedReleases();
+        auto check = [&](ReleaseChecker::Result expected, const QString &tag = {}, const QString &url = {}) {
+            network.requests.clear();
+            ReleaseChecker checker(&network);
+            QSignalSpy spy(&checker, &ReleaseChecker::checkFinished);
+            checker.check(path, {}, QStringLiteral("2.0"));
+            QTRY_COMPARE(spy.size(), 1);
+            QCOMPARE(network.requests, QList<QUrl>{ releaseListUrl(effectiveUpdateInfo({}, source), true) });
+            QCOMPARE(spy.first().at(0).value<ReleaseChecker::Result>(), expected);
+            QCOMPARE(spy.first().at(1).toString(), tag);
+            QCOMPARE(spy.first().at(2).toString(), url);
+        };
+        check(ReleaseChecker::Result::UpdateAvailable, QStringLiteral("daily.1"), QStringLiteral("https://x/new"));
+        const auto notes = pickReleaseNotes(network.json, {}, source);
+        QCOMPARE(notes.first().tag, QStringLiteral("daily.1"));
+        saveInstalledTag(path, QStringLiteral("daily.1"));
+        check(ReleaseChecker::Result::UpToDate);
+
+        source.assetPattern = QStringLiteral("Tool.AppImage");
+        saveUpdateSource(path, source);
+        QVERIFY(loadUpdateSource(path).installedTag.isEmpty());
+        check(ReleaseChecker::Result::UpdateAvailable, QStringLiteral("daily.1"), QStringLiteral("https://x/new"));
+        source.prerelease = true;
+        saveUpdateSource(path, source);
+        QCOMPARE(pickReleaseNotes(network.json, {}, source).first().tag, QStringLiteral("daily.pre"));
+        check(ReleaseChecker::Result::Failed); // latest has no asset, older release does
+        source.prerelease = false;
+        for (const QString &pattern : { QStringLiteral("tool.AppImage"), QStringLiteral("Tool.AppImage.zsync"),
+                                        QStringLiteral("Missing.AppImage") }) {
+            source.assetPattern = pattern;
+            saveUpdateSource(path, source);
+            check(ReleaseChecker::Result::Failed);
+        }
+        source.tagPrefix.clear();
+        source.assetPattern = QStringLiteral("Tool.AppImage");
+        saveUpdateSource(path, source);
+        network.json = mixedReleases().replace("daily.1", "v5");
+        check(ReleaseChecker::Result::Failed); // latest publication is v4, not v5
+        network.json.replace("2026-02-02T18", "2026-02-03T18");
+        check(ReleaseChecker::Result::UpdateAvailable, QStringLiteral("v5"), QStringLiteral("https://x/new"));
+        const auto otherArch = QSysInfo::currentCpuArchitecture() == QLatin1String("arm64") ? "x86_64" : "arm64";
+        network.json.replace("Tool.AppImage", QByteArray("Tool-").append(otherArch).append(".AppImage"));
+        source.assetPattern = QStringLiteral("Tool-*.AppImage");
+        saveUpdateSource(path, source);
+        check(ReleaseChecker::Result::Failed);
+        source.tagPrefix = QStringLiteral("absent-");
+        source.assetPattern.clear();
+        saveUpdateSource(path, source);
+        check(ReleaseChecker::Result::Failed);
+        network.json = "invalid";
+        check(ReleaseChecker::Result::Failed);
+        network.json = {};
+        check(ReleaseChecker::Result::NetworkFailed);
+        saveUpdateSource(path, {});
+        QVERIFY(!loadUpdateSource(path).filtersReleases());
+    }
+
+    void releaseOnlyCheck()
+    {
+        const QString path = QStringLiteral("Notify.AppImage");
+        UpdateSource source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.releaseOnly = true;
+        source.tagPrefix = QStringLiteral("daily.");
+        source.assetPattern = QStringLiteral("Missing.AppImage");
+        source.prerelease = true;
+        saveUpdateSource(path, source);
+        QCOMPARE(loadUpdateSource(path), source);
+        QCOMPARE(releasePage(source, QStringLiteral("channel/v1#1")),
+                 QStringLiteral("https://github.com/o/r/releases/tag/channel%2Fv1%231"));
+
+        const auto markup = QStringLiteral("<b>v2</b>");
+        QCOMPARE(releasePage(source, markup), QStringLiteral("https://github.com/o/r/releases/tag/%3Cb%3Ev2%3C%2Fb%3E"));
+        auto invalid = source;
+        invalid.type = UpdateSourceType::Forgejo;
+        QVERIFY(releasePage(invalid, markup).isEmpty());
+        invalid = source;
+        invalid.value = QStringLiteral("../r");
+        QVERIFY(releasePage(invalid, markup).isEmpty());
+
+        ReleaseNetwork network;
+        network.json = mixedReleases();
+        AppImageUpdateManager manager(&network);
+        QSignalSpy items(&manager, &AppImageUpdateManager::itemChecked);
+        QSignalSpy done(&manager, &AppImageUpdateManager::checkFinished);
+        manager.checkForUpdates({ { path, {}, {}, {}, {} } });
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.first().first().toInt(), 0);
+        QCOMPARE(items.size(), 1);
+        const auto result = items.first().at(1).value<CheckResult>();
+        QCOMPARE(result.state, UpdateState::ReleaseOnly);
+        QCOMPARE(result.newVersion, QStringLiteral("daily.pre"));
+        QVERIFY(result.url.isEmpty());
+        QVERIFY(result.reason.isEmpty());
+
+        // A stale caller cannot start a download after the user switches modes.
+        QSignalSpy downloads(&manager, &AppImageUpdateManager::downloadFinished);
+        manager.downloadUpdate(path, QStringLiteral("https://x/file.AppImage"), {}, {}, {}, updateContext(path, source));
+        QCOMPARE(downloads.size(), 1);
+        QVERIFY(!downloads.first().at(1).toBool());
+        QCOMPARE(network.requests.size(), 1);
+        saveUpdateSource(path, {});
+        QVERIFY(!loadUpdateSource(path).releaseOnly);
+    }
+
+    void noticeDuringFallback()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Notice.AppImage"));
+        QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+        for (int switchAt : {1, 2}) {
+            auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+            saveUpdateSource(path, source);
+            ReleaseNetwork network;
+            network.json = "URL: Tool.AppImage\n\n";
+            AppImageUpdateManager manager(&network);
+            QSignalSpy done(&manager, &AppImageUpdateManager::downloadFinished);
+            // Change the setting before either the initial or the retried control reply.
+            connect(&network, &QNetworkAccessManager::finished, &manager, [&]() {
+                if (network.requests.size() == switchAt) {
+                    source.releaseOnly = true;
+                    saveUpdateSource(path, source);
+                }
+            });
+            manager.downloadUpdate(path, QStringLiteral("https://x/Tool.AppImage.zsync"), {}, {}, {},
+                                   updateContext(path, source));
+            QTRY_COMPARE(done.size(), 1);
+            QCOMPARE(network.requests.size(), switchAt);
+            QVERIFY(done.first().at(2).toBool());
+            QVERIFY(!QFileInfo::exists(path + QStringLiteral(".new")));
+        }
+        saveUpdateSource(path, {});
+    }
+
+    void noticeDuringBatch()
+    {
+        QTemporaryDir dir;
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("daily.");
+        source.assetPattern = QStringLiteral("Tool.AppImage");
+        QList<AppImageUpdateManager::CheckItem> batch;
+        for (const QString &name : {QStringLiteral("A.AppImage"), QStringLiteral("B.AppImage")}) {
+            const auto path = dir.filePath(name);
+            QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+            saveUpdateSource(path, source);
+            batch.append({path, {}, {}, {}, {}});
+        }
+        ReleaseNetwork network;
+        network.json = mixedReleases();
+        AppImageUpdateManager manager(&network);
+        QSignalSpy done(&manager, &AppImageUpdateManager::checkFinished);
+        QSignalSpy checked(&manager, &AppImageUpdateManager::itemChecked);
+        connect(&manager, &AppImageUpdateManager::checkProgress, &manager, [&](int count, int) {
+            if (count == 1) {
+                source.releaseOnly = true;
+                saveUpdateSource(checked.first().first().toString(), source);
+            }
+        });
+        manager.checkForUpdates(batch);
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(checked.size(), 2);
+        for (const auto &result : std::as_const(checked))
+            QCOMPARE(result.at(1).value<CheckResult>().state, UpdateState::UpdateAvailable);
+        QCOMPARE(done.first().first().toInt(), 1); // only the second offer remains
+        for (const auto &item : std::as_const(batch))
+            saveUpdateSource(item.filePath, {});
+    }
+
+    void filteredBuildSelection()
+    {
+        const QString path = QStringLiteral("Tool.AppImage");
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("v");
+        ReleaseNetwork network;
+        auto check = [&](const QJsonArray &files, const QString &tag, ReleaseChecker::Result expected,
+                         const QString &url = {}) {
+            saveUpdateSource(path, source);
+            saveInstalledTag(path, QStringLiteral("v3.0"));
+            network.json = QJsonDocument(QJsonArray{QJsonObject{
+                { QStringLiteral("tag_name"), tag }, { QStringLiteral("assets"), files },
+                { QStringLiteral("published_at"), QStringLiteral("2026-01-01T12:00:00Z") } }}).toJson();
+            ReleaseChecker checker(&network);
+            QSignalSpy spy(&checker, &ReleaseChecker::checkFinished);
+            checker.check(path, {}, QStringLiteral("3.0"));
+            QTRY_COMPARE(spy.size(), 1);
+            QCOMPARE(spy.first().at(0).value<ReleaseChecker::Result>(), expected);
+            QCOMPARE(spy.first().at(2).toString(), url);
+        };
+        check({}, QStringLiteral("v3.0"), ReleaseChecker::Result::Failed);
+        check(assets({"Tool.AppImage"}), QStringLiteral("v2.0"), ReleaseChecker::Result::UpToDate);
+        source.assetPattern = QStringLiteral("Tool*");
+        check(assets({"Tool.tar.gz.zsync"}), QStringLiteral("v4.0"), ReleaseChecker::Result::Failed);
+        check(assets({"Tool.tar.gz.zsync", "Tool.AppImage"}), QStringLiteral("v4.0"),
+              ReleaseChecker::Result::UpdateAvailable, QStringLiteral("https://x/Tool.AppImage"));
+        check(assets({"Tool.AppImage", "Tool-debug.AppImage", "Tool-debug.AppImage.zsync"}),
+              QStringLiteral("v4.0"), ReleaseChecker::Result::Failed);
+        check(assets({"Tool-debug.AppImage.zsync", "Tool.AppImage"}),
+              QStringLiteral("v4.0"), ReleaseChecker::Result::Failed);
+        check(assets({"Tool.AppImage.zsync", "Tool.AppImage"}), QStringLiteral("v4.0"),
+              ReleaseChecker::Result::UpdateAvailable, QStringLiteral("https://x/Tool.AppImage.zsync"));
+        source.assetPattern = QStringLiteral("Tool.AppImage");
+        check(assets({"Tool.AppImage.zsync", "Tool.AppImage"}), QStringLiteral("v4.0"),
+              ReleaseChecker::Result::UpdateAvailable, QStringLiteral("https://x/Tool.AppImage"));
+        source.tagPrefix.clear();
+        source.assetPattern.clear();
+        saveUpdateSource(path, source);
+        QVERIFY(!loadUpdateSource(path).filtersReleases());
+        saveUpdateSource(path, {});
+    }
+
+    void prefixedVersions()
+    {
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("v");
+        source.installedTag = QStringLiteral("v2.0");
+        QVERIFY(!isNewerRelease(QStringLiteral("v2.0"), QStringLiteral("1.0"), source));
+        QVERIFY(!isNewerRelease(QStringLiteral("v2.0-rc1"), {}, source));
+        source.installedTag = QStringLiteral("v2.0-rc2");
+        QVERIFY(!isNewerRelease(QStringLiteral("v2.0-rc1"), {}, source));
+        QVERIFY(isNewerRelease(QStringLiteral("v2.0-rc3"), {}, source));
+        QVERIFY(isNewerRelease(QStringLiteral("v2.0"), {}, source));
+        source.tagPrefix = QStringLiteral("desktop-v");
+        source.installedTag.clear();
+        QVERIFY(!isNewerRelease(QStringLiteral("desktop-v1.9.4"), QStringLiteral("2.0"), source));
+        QVERIFY(isNewerRelease(QStringLiteral("desktop-v2.1"), QStringLiteral("2.0"), source));
+        source.tagPrefix = QStringLiteral("daily.");
+        QVERIFY(isNewerRelease(QStringLiteral("daily.1"), QStringLiteral("2.0"), source));
+    }
+
+    void channelVersions()
+    {
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("2026-v");
+        QVERIFY(!isNewerRelease(QStringLiteral("2026-v1.2"), QStringLiteral("2.0"), source));
+        source.tagPrefix = QStringLiteral("desktop-2.");
+        QVERIFY(isNewerRelease(QStringLiteral("desktop-2.1.0"), QStringLiteral("2.0.1"), source));
+        QVERIFY(!isNewerRelease(QStringLiteral("desktop-2.5.1"), QStringLiteral("2.5.1"), source));
+        source.tagPrefix.clear();
+        source.assetPattern = QStringLiteral("Tool.AppImage");
+        QVERIFY(isNewerRelease(QStringLiteral("nightly-42"), QStringLiteral("2.0"), source));
+    }
+
+    void filteredSidecar_data()
+    {
+        QTest::addColumn<QByteArray>("control");
+        QTest::addColumn<int>("requests");
+        QTest::newRow("different build") << (QByteArray("Blocksize: 16\nLength: 16\nURL: Other-arm64.AppImage\n\n")
+                                             + QByteArray(20, 'x')) << 1;
+        QTest::newRow("control retry") << QByteArray("URL: Other-arm64.AppImage\n\n") << 2;
+        QTest::newRow("different release") << QByteArray("URL: ../v1/Tool.AppImage\n\n") << 2;
+        QTest::newRow("same release") << QByteArray("URL: Tool.AppImage\n\n") << 3;
+    }
+
+    void filteredSidecar()
+    {
+        QFETCH(QByteArray, control);
+        QFETCH(int, requests);
+        QTemporaryDir dir;
+        const auto path = dir.filePath(QStringLiteral("Tool.AppImage"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("installed");
+        file.close();
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.assetPattern = QStringLiteral("Tool.AppImage*");
+        saveUpdateSource(path, source);
+        ReleaseNetwork network;
+        network.json = control;
+        AppImageUpdateManager manager(&network);
+        QSignalSpy done(&manager, &AppImageUpdateManager::downloadFinished);
+        manager.downloadUpdate(path, QStringLiteral("https://x/v2/Tool.AppImage.zsync"), {}, {}, {},
+                               updateContext(path, source));
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!done.first().at(1).toBool()); // even the valid URL serves test control bytes
+        QCOMPARE(network.requests.size(), requests);
+        if (requests == 3)
+            QCOMPARE(network.requests.last(), QUrl(QStringLiteral("https://x/v2/Tool.AppImage")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("installed"));
+        saveUpdateSource(path, {});
+    }
+
+    void fallbackAfterEdit_data()
+    {
+        QTest::addColumn<QByteArray>("control");
+        QTest::newRow("retry control") << QByteArray("URL: Tool.AppImage\n\n");
+        QTest::newRow("known target") << (QByteArray("Blocksize: 16\nLength: 16\nURL: Tool.AppImage\n\n")
+                                          + QByteArray(20, 'x'));
+    }
+
+    void fallbackAfterEdit()
+    {
+        QFETCH(QByteArray, control);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Fallback.AppImage"));
+        QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("beta-");
+        saveUpdateSource(path, source);
+        ReleaseNetwork network;
+        network.json = control;
+        AppImageUpdateManager manager(&network);
+        QSignalSpy done(&manager, &AppImageUpdateManager::downloadFinished);
+        manager.downloadUpdate(path, QStringLiteral("https://x/Tool.AppImage.zsync"), {}, {}, {},
+                               updateContext(path, source));
+        source.tagPrefix = QStringLiteral("stable-");
+        saveUpdateSource(path, source);
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!done.first().at(1).toBool());
+        QVERIFY(done.first().at(2).toBool());
+        QCOMPARE(network.requests.size(), 1);
+        QVERIFY(!QFileInfo::exists(path + QStringLiteral(".new")));
+        saveUpdateSource(path, {});
+    }
+
+    void filteredPayload()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Payload.AppImage"));
+        QFile installed(path);
+        QVERIFY(installed.open(QIODevice::WriteOnly));
+        installed.write("original");
+        installed.close();
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.assetPattern = QStringLiteral("Tool*");
+        saveUpdateSource(path, source);
+        QNetworkAccessManager network;
+        AppImageUpdateManager manager(&network);
+        manager.setCompletionNotifications(false);
+        QSignalSpy done(&manager, &AppImageUpdateManager::downloadFinished);
+        QFile binary(dir.filePath(QStringLiteral("Tool.AppImage")));
+        for (bool valid : {false, true}) {
+            const QByteArray bytes = valid ? QByteArray::fromHex("7f454c4602010100414902") : QByteArray("archive");
+            QVERIFY(binary.open(QIODevice::WriteOnly));
+            binary.write(bytes);
+            binary.close();
+            manager.downloadUpdate(path, QUrl::fromLocalFile(binary.fileName()).toString(), {}, {}, {},
+                                   updateContext(path, source));
+            QTRY_COMPARE(done.size(), 1);
+            QCOMPARE(done.takeFirst().at(1).toBool(), valid);
+            QVERIFY(installed.open(QIODevice::ReadOnly));
+            QCOMPARE(installed.readAll(), valid ? bytes : QByteArray("original"));
+            installed.close();
+            QCOMPARE(hasPrevious(path), valid);
+        }
+        forgetPrevious(path);
+        saveUpdateSource(path, {});
+    }
+
+    void changedWhileQueued()
+    {
+        QTemporaryDir dir;
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("daily.");
+        QList<AppImageUpdateManager::CheckItem> items;
+        for (int i = 0; i < 7; ++i) {
+            const QString path = dir.filePath(QString::number(i) + QStringLiteral(".AppImage"));
+            QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+            saveUpdateSource(path, source);
+            items.append({path, {}, {}, {}, {}});
+        }
+        ReleaseNetwork network;
+        network.json = mixedReleases();
+        AppImageUpdateManager manager(&network);
+        QSignalSpy checked(&manager, &AppImageUpdateManager::itemChecked);
+        QSignalSpy done(&manager, &AppImageUpdateManager::checkFinished);
+        manager.checkForUpdates(items);
+        QCOMPARE(network.requests.size(), 6);
+        saveUpdateSource(items.last().filePath, {});
+        QFile replaced(items.first().filePath);
+        QVERIFY(replaced.open(QIODevice::WriteOnly));
+        replaced.write("replacement");
+        replaced.close();
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(network.requests.size(), 6);
+        QCOMPARE(checked.size(), 5);
+        for (const auto &item : std::as_const(items))
+            saveUpdateSource(item.filePath, {});
+    }
+
     void legacyRepoKey()
     {
         // Sources saved by the first version only had a Repo key.
@@ -201,20 +612,24 @@ private Q_SLOTS:
             release("v2.0.0", QStringLiteral("old"), false), release("v3.0.0", QStringLiteral("draft"), false, true),
         }).toJson();
         // Everything newer than 2.0.0, newest first; drafts and pre-releases out.
-        const QList<ReleaseNote> newer = pickReleaseNotes(json, QStringLiteral("2.0.0"), {}, false);
+        UpdateSource source;
+        const QList<ReleaseNote> newer = pickReleaseNotes(json, QStringLiteral("2.0.0"), source);
         QCOMPARE(newer.size(), 2);
         QCOMPARE(newer.at(0).tag, QStringLiteral("v2.1.0"));
         QCOMPARE(newer.at(0).body, QStringLiteral("## New\n- a"));  // image, comment, <img> gone
         QVERIFY(newer.at(0).published.isValid());
         QCOMPARE(newer.at(1).tag, QStringLiteral("v2.0.1"));
         // Pre-releases when the source allows them.
-        QCOMPARE(pickReleaseNotes(json, QStringLiteral("2.0.0"), {}, true).size(), 3);
+        source.prerelease = true;
+        QCOMPARE(pickReleaseNotes(json, QStringLiteral("2.0.0"), source).size(), 3);
+        source.prerelease = false;
         // Up to date, or the version unknown: the newest only.
-        QCOMPARE(pickReleaseNotes(json, QStringLiteral("2.1.0"), {}, false).size(), 1);
-        QCOMPARE(pickReleaseNotes(json, {}, {}, false).size(), 1);
+        QCOMPARE(pickReleaseNotes(json, QStringLiteral("2.1.0"), source).size(), 1);
+        QCOMPARE(pickReleaseNotes(json, {}, source).size(), 1);
         // Stops at the installed tag (version-less AppImages).
-        QCOMPARE(pickReleaseNotes(json, QStringLiteral("1.0"), QStringLiteral("v2.0.1"), false).size(), 1);
-        QVERIFY(pickReleaseNotes("not json", QStringLiteral("1"), {}, false).isEmpty());
+        source.installedTag = QStringLiteral("v2.0.1");
+        QCOMPARE(pickReleaseNotes(json, QStringLiteral("1.0"), source).size(), 1);
+        QVERIFY(pickReleaseNotes("not json", QStringLiteral("1"), source).isEmpty());
 
         QCOMPARE(releaseListUrl(QStringLiteral("gh-releases-zsync|o|r|latest|*.zsync")).toString(),
                  QStringLiteral("https://api.github.com/repos/o/r/releases?per_page=20"));
@@ -536,6 +951,21 @@ private Q_SLOTS:
                  QStringLiteral("https://x/Foo-Qt6-2.0-x86_64.AppImage"));
     }
 };
+
+static QByteArray mixedReleases()
+{
+    return R"([
+        {"tag_name":"daily.2","published_at":"2026-02-02T08:00:00Z","assets":[
+            {"name":"Tool.AppImage","browser_download_url":"https://x/old"}]},
+        {"tag_name":"daily.1","published_at":"2026-02-02T18:00:00Z","assets":[
+            {"name":"Tool.AppImage","browser_download_url":"https://x/new"},
+            {"name":"Other.AppImage","browser_download_url":"https://x/other"}]},
+        {"tag_name":"v4","published_at":"2026-02-03T08:00:00Z"},
+        {"tag_name":"daily.pre","prerelease":true,"published_at":"2026-02-04T08:00:00Z"},
+        {"tag_name":"daily.draft","draft":true,"published_at":"2026-02-05T08:00:00Z"},
+        {"tag_name":"daily.unpublished","published_at":null}
+    ])";
+}
 
 QTEST_GUILESS_MAIN(TstUpdateSource)
 #include "tst_updatesource.moc"
