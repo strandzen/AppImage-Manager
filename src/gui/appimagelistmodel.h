@@ -39,6 +39,7 @@ class APPIMAGEMANAGER_EXPORT AppImageListModel : public QAbstractListModel
     Q_PROPERTY(int  notCheckedCount READ notCheckedCount  NOTIFY stateSummaryChanged)
     Q_PROPERTY(int  noSourceCount   READ noSourceCount    NOTIFY stateSummaryChanged)
     Q_PROPERTY(int  pinnedCount     READ pinnedCount      NOTIFY stateSummaryChanged)
+    Q_PROPERTY(int  releaseOnlyCount READ releaseOnlyCount NOTIFY stateSummaryChanged)
     Q_PROPERTY(QString totalSizeText READ totalSizeText   NOTIFY stateSummaryChanged)
     // "14:02", "yesterday 14:02", …; empty when never checked (here or by the daemon).
     Q_PROPERTY(QString lastCheckTime READ lastCheckTime   NOTIFY stateSummaryChanged)
@@ -119,6 +120,7 @@ public:
     int  notCheckedCount() const { return m_notCheckedCount; }
     int  noSourceCount()   const { return m_noSourceCount; }
     int  pinnedCount()     const { return m_pinnedCount; }
+    int  releaseOnlyCount() const { return m_releaseOnlyCount; }
     QString totalSizeText() const;
     QString lastCheckTime() const;
     int  sectionMode() const { return m_sectionMode; }
@@ -247,6 +249,7 @@ private:
     int                    m_notCheckedCount = 0;
     int                    m_noSourceCount   = 0;
     int                    m_pinnedCount     = 0;
+    int                    m_releaseOnlyCount = 0;
     qint64                 m_totalSize       = 0;
     int                    m_sectionMode     = 0;
     int                    m_checkDone  = 0;

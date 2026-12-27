@@ -1934,3 +1934,42 @@ msgid ""
 "The filename must match exactly, including case. Use * for any text or ? for "
 "one character. A missing match fails the check."
 msgstr ""
+
+#: src/core/updatedaemon.cpp:538
+msgid "New GitHub release for %1"
+msgstr ""
+
+#: src/core/updatedaemon.cpp:541 qml/LibraryPage.qml:1028
+#: qml/TrayWindow.qml:194 data/plasmoid/contents/ui/main.qml:374
+msgid "View Release"
+msgstr ""
+
+#: src/gui/appimagelistmodel.cpp:520
+msgctxt "list section"
+msgid "Release alerts only"
+msgstr ""
+
+#: qml/LibraryPage.qml:40 qml/LibraryPage.qml:965 qml/TrayWindow.qml:180
+#: data/plasmoid/contents/ui/main.qml:359
+msgid "GitHub %1 · Release alerts only"
+msgstr ""
+
+#: qml/LibraryPage.qml:56
+msgid "1 release alert subscription"
+msgid_plural "%1 release alert subscriptions"
+msgstr[0] ""
+msgstr[1] ""
+
+#: qml/LibraryPage.qml:67
+msgid "Release alerts only"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:197
+msgid "Release notifications only"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:235
+msgid ""
+"Show the latest GitHub release and a link to it. This app is excluded from "
+"downloads and Update All."
+msgstr ""

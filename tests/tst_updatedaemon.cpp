@@ -6,6 +6,11 @@
 
 #include "../src/core/updatedaemon.h"
 #include "../src/gui/traymodel.h"
+#include "../src/core/updatesource.h"
+#include "../src/gui/appimageupdate.h"
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 #include "../src/core/checkresults.h"
 
 #include <KConfigGroup>
@@ -123,6 +128,51 @@ private Q_SLOTS:
         QCOMPARE(loadLastCheck().toSecsSinceEpoch(), when.toSecsSinceEpoch());
         QVERIFY(!formatCheckTime(when).isEmpty());
         QVERIFY(formatCheckTime(QDateTime()).isEmpty());
+    }
+
+    void releaseAlerts()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        const QString path = QStringLiteral("/a/Notice.AppImage");
+        const QString key = QStringLiteral("Notice.AppImage");
+        const QString tag = QStringLiteral("v3");
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.releaseOnly = true;
+        saveUpdateSource(path, source);
+        const auto page = releasePage(source, tag);
+        auto seen = KSharedConfig::openStateConfig(QStringLiteral("appimagemanagerstaterc"))
+                        ->group(QStringLiteral("ReleaseAnnouncements"));
+        seen.deleteEntry(key);
+        seen.sync();
+        QVERIFY(markReleaseSeen(key, page));
+        QVERIFY(!markReleaseSeen(key, page));
+        QVERIFY(markReleaseSeen(key, releasePage(source, QStringLiteral("v4"))));
+
+        UpdateDaemon daemon;
+        auto *model = daemon.findChild<TrayModel *>();
+        auto *manager = daemon.findChild<AppImageUpdateManager *>();
+        QVERIFY(model && manager);
+        model->upsert(item(path, QStringLiteral("Notice"), QStringLiteral("1")));
+        saveCheckResult(key, { UpdateState::ReleaseOnly, tag, {}, QStringLiteral("1"), {} });
+        daemon.ReloadState();
+        QCOMPARE(model->item(path)->state, TrayModel::ReleaseOnly);
+        QCOMPARE(model->updateCount(), 0);
+        QVERIFY(!markReleaseSeen(key, page));
+        const auto row = QJsonDocument::fromJson(daemon.State().toUtf8()).object()
+                             .value(QStringLiteral("items")).toArray().first().toObject();
+        QCOMPARE(row.value(QStringLiteral("releasePage")).toString(), page);
+        QCOMPARE(row.value(QStringLiteral("newVersion")).toString(), tag);
+        QSignalSpy downloads(manager, &AppImageUpdateManager::downloadFinished);
+        daemon.updateAll();
+        QCOMPARE(model->updatingCount(), 0);
+        model->setState(path, TrayModel::UpdateAvailable, tag, QStringLiteral("https://x/stale"));
+        daemon.updateAll();
+        QCOMPARE(model->updatingCount(), 0);
+        QCOMPARE(downloads.size(), 0);
+        saveCheckResult(key, {});
+        daemon.ReloadState();
+        QCOMPARE(model->item(path)->state, TrayModel::NotChecked);
+        saveUpdateSource(path, {});
     }
 
     void trayModel_updatesFirst()

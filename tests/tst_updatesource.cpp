@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 
+#include "../src/gui/appimageupdate.h"
 #include "../src/core/releasechecker.h"
 #include "../src/core/launchenvironment.h"
 #include "../src/core/previousversion.h"
@@ -239,6 +240,44 @@ private Q_SLOTS:
         check(ReleaseChecker::Result::NetworkFailed);
         saveUpdateSource(path, {});
         QVERIFY(!loadUpdateSource(path).filtersReleases());
+    }
+
+    void releaseOnlyCheck()
+    {
+        const QString path = QStringLiteral("Notify.AppImage");
+        UpdateSource source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.releaseOnly = true;
+        source.tagPrefix = QStringLiteral("daily.");
+        source.assetPattern = QStringLiteral("Missing.AppImage");
+        source.prerelease = true;
+        saveUpdateSource(path, source);
+        QCOMPARE(loadUpdateSource(path), source);
+        QCOMPARE(releasePage(source, QStringLiteral("channel/v1#1")),
+                 QStringLiteral("https://github.com/o/r/releases/tag/channel%2Fv1%231"));
+
+        ReleaseNetwork network;
+        network.json = mixedReleases();
+        AppImageUpdateManager manager(&network);
+        QSignalSpy items(&manager, &AppImageUpdateManager::itemChecked);
+        QSignalSpy done(&manager, &AppImageUpdateManager::checkFinished);
+        manager.checkForUpdates({ { path, {}, {}, {}, {} } });
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.first().first().toInt(), 0);
+        QCOMPARE(items.size(), 1);
+        const auto result = items.first().at(1).value<CheckResult>();
+        QCOMPARE(result.state, UpdateState::ReleaseOnly);
+        QCOMPARE(result.newVersion, QStringLiteral("daily.pre"));
+        QVERIFY(result.url.isEmpty());
+        QVERIFY(result.reason.isEmpty());
+
+        // A stale caller cannot start a download after the user switches modes.
+        QSignalSpy downloads(&manager, &AppImageUpdateManager::downloadFinished);
+        manager.downloadUpdate(path, QStringLiteral("https://x/file.AppImage"), {}, {});
+        QCOMPARE(downloads.size(), 1);
+        QVERIFY(!downloads.first().at(1).toBool());
+        QCOMPARE(network.requests.size(), 1);
+        saveUpdateSource(path, {});
+        QVERIFY(!loadUpdateSource(path).releaseOnly);
     }
 
     void legacyRepoKey()

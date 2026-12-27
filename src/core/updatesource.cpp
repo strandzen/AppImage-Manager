@@ -57,6 +57,7 @@ UpdateSource loadUpdateSource(const QString &filePath)
     if (source.type == UpdateSourceType::GitHub) {
         source.tagPrefix = group.readEntry("TagPrefix", QString());
         source.assetPattern = group.readEntry("AssetPattern", QString());
+        source.releaseOnly = group.readEntry("ReleaseOnly", false);
     }
     source.installedTag = group.readEntry("InstalledTag", QString());
     return source;
@@ -73,9 +74,11 @@ void saveUpdateSource(const QString &filePath, const UpdateSource &source)
     if (source.filtersReleases()) {
         group.writeEntry("TagPrefix", source.tagPrefix);
         group.writeEntry("AssetPattern", source.assetPattern);
+        group.writeEntry("ReleaseOnly", source.releaseOnly);
     } else {
         group.deleteEntry("TagPrefix");
         group.deleteEntry("AssetPattern");
+        group.deleteEntry("ReleaseOnly");
     }
     if (source.type == UpdateSourceType::None || source.value.isEmpty()) {
         group.deleteEntry("Type");
@@ -246,6 +249,14 @@ QString updateSourceWebUrl(const QString &updateInfo)
     if (kind == QLatin1String("forgejo-releases") && parts.size() >= 4)
         return QStringLiteral("https://%1/%2/%3").arg(parts.at(1), parts.at(2), parts.at(3));
     return {};
+}
+
+QString releasePage(const UpdateSource &source, const QString &tag)
+{
+    if (!source.releaseOnly || source.value.isEmpty() || tag.isEmpty() || parseGitHubRepo(source.value) != source.value)
+        return {};
+    return QStringLiteral("https://github.com/%1/releases/tag/%2")
+        .arg(source.value, QString::fromLatin1(QUrl::toPercentEncoding(tag)));
 }
 
 bool isPinned(const QString &filePath)

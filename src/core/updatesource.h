@@ -25,12 +25,13 @@ struct UpdateSource {
     QString installedTag;     // release tag (or direct-download build marker) installed by the last update
     QString tagPrefix;
     QString assetPattern;
+    bool releaseOnly = false;
 
     bool operator==(const UpdateSource &) const = default;
 
     bool filtersReleases() const
     {
-        return type == UpdateSourceType::GitHub && (!tagPrefix.isEmpty() || !assetPattern.isEmpty());
+        return type == UpdateSourceType::GitHub && (releaseOnly || !tagPrefix.isEmpty() || !assetPattern.isEmpty());
     }
 };
 
@@ -39,6 +40,8 @@ APPIMAGEMANAGER_EXPORT UpdateSource loadUpdateSource(const QString &filePath);
 // source forgets installedTag, since it belonged to the old source.
 APPIMAGEMANAGER_EXPORT void saveUpdateSource(const QString &filePath, const UpdateSource &source);
 APPIMAGEMANAGER_EXPORT void saveInstalledTag(const QString &filePath, const QString &tag);
+// A web link only. Never pass it to the downloader.
+APPIMAGEMANAGER_EXPORT QString releasePage(const UpdateSource &source, const QString &tag);
 // Pinned ("Don't Update"): never checked or offered updates. [Pinned][<file name>] in appimagemanagerrc.
 APPIMAGEMANAGER_EXPORT bool isPinned(const QString &filePath);
 APPIMAGEMANAGER_EXPORT void setPinned(const QString &filePath, bool pinned);

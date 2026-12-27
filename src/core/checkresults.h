@@ -13,7 +13,7 @@
 // dashboard on UpdatesChanged), and both re-read.
 
 // The order matches TrayModel::State and the values QML compares against.
-enum class UpdateState { NotChecked = 0, UpToDate, UpdateAvailable, NoSource, Failed, Updating, Pinned };
+enum class UpdateState { NotChecked = 0, UpToDate, UpdateAvailable, NoSource, Failed, Updating, Pinned, ReleaseOnly };
 
 struct CheckResult {
     UpdateState state = UpdateState::NotChecked;
@@ -23,11 +23,14 @@ struct CheckResult {
     QString reason;         // why the check failed, for people
 };
 
-// Keyed by file name. Only UpToDate, UpdateAvailable and Failed are stored.
+// Keyed by file name. Only UpToDate, UpdateAvailable, ReleaseOnly and Failed are stored.
 QHash<QString, CheckResult> loadCheckResults();
 void saveCheckResults(const QHash<QString, CheckResult> &results);
 // One entry; other states than the stored ones remove it.
 void saveCheckResult(const QString &fileName, const CheckResult &result);
+
+// Records the release and returns true only for a new announcement.
+bool markReleaseSeen(const QString &fileName, const QString &page);
 
 QDateTime loadLastCheck();
 void saveLastCheck(const QDateTime &when);

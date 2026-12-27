@@ -34,6 +34,7 @@ public:
         Failed = int(UpdateState::Failed),
         Updating = int(UpdateState::Updating),
         Pinned = int(UpdateState::Pinned),
+        ReleaseOnly = int(UpdateState::ReleaseOnly),
     };
 
     struct Item {

@@ -100,12 +100,27 @@ void AppImageUpdateManager::checkNextItem()
                 return;
             }
             const bool networkFailed = (result == ReleaseChecker::Result::NetworkFailed);
-            if (result == ReleaseChecker::Result::UpdateAvailable)
-                Q_EMIT updateFound(filePath, ver, url);
-            Q_EMIT itemChecked(filePath, result == ReleaseChecker::Result::UpdateAvailable ? CheckResult::UpdateAvailable
-                                         : result == ReleaseChecker::Result::UpToDate ? CheckResult::UpToDate
-                                                                                      : CheckResult::Failed,
-                               checker->errorText());
+            CheckResult checked;
+            switch (result) {
+            case ReleaseChecker::Result::UpdateAvailable:
+                checked.state = UpdateState::UpdateAvailable;
+                checked.newVersion = ver;
+                checked.url = url;
+                break;
+            case ReleaseChecker::Result::ReleaseOnly:
+                checked.state = UpdateState::ReleaseOnly;
+                checked.newVersion = ver;
+                break;
+            case ReleaseChecker::Result::UpToDate:
+                checked.state = UpdateState::UpToDate;
+                break;
+            case ReleaseChecker::Result::Failed:
+            case ReleaseChecker::Result::NetworkFailed:
+                checked.state = UpdateState::Failed;
+                checked.reason = checker->errorText();
+                break;
+            }
+            Q_EMIT itemChecked(filePath, checked);
             finishOneCheck(result == ReleaseChecker::Result::UpdateAvailable,
                            networkFailed);
         });
@@ -128,15 +143,19 @@ void AppImageUpdateManager::checkZsyncItem(const CheckItem &item, quint64 batch)
     request.setRawHeader("Range", "bytes=0-8191");
 
     QNetworkReply *reply = m_nam->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, zsyncUrl, filePath, batch]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, zsyncUrl, filePath, batch, source = loadUpdateSource(filePath)]() {
         reply->deleteLater();
         if (batch != m_batch)
             return;
+        if (loadUpdateSource(filePath) != source || isPinned(filePath)) {
+            finishOneCheck(false);
+            return;
+        }
 
         if (reply->error() != QNetworkReply::NoError) {
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            Q_EMIT itemChecked(filePath, CheckResult::Failed,
-                               status == 404 ? i18n("The zsync file was not found") : reply->errorString());
+            const QString reason = status == 404 ? i18n("The zsync file was not found") : reply->errorString();
+            Q_EMIT itemChecked(filePath, { UpdateState::Failed, {}, {}, {}, reason });
             finishOneCheck(false, true);
             return;
         }
@@ -152,26 +171,28 @@ void AppImageUpdateManager::checkZsyncItem(const CheckItem &item, quint64 batch)
 
         if (remoteSha1.isEmpty()) {
             const QString ver = i18n("New version available");
-            Q_EMIT updateFound(filePath, ver, zsyncUrl);
-            Q_EMIT itemChecked(filePath, CheckResult::UpdateAvailable, {});
+            Q_EMIT itemChecked(filePath, { UpdateState::UpdateAvailable, ver, zsyncUrl, {}, {} });
             finishOneCheck(true);
             return;
         }
 
         // Calculate local file hash asynchronously off the main GUI thread
         auto *watcher = new QFutureWatcher<QString>(this);
-        connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, filePath, zsyncUrl, remoteSha1, batch]() {
+        connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, filePath, zsyncUrl, remoteSha1, batch, source]() {
             watcher->deleteLater();
             if (batch != m_batch)
                 return;
+            if (loadUpdateSource(filePath) != source || isPinned(filePath)) {
+                finishOneCheck(false);
+                return;
+            }
             const QString localSha1 = watcher->result();
             if (localSha1 == remoteSha1) {
-                Q_EMIT itemChecked(filePath, CheckResult::UpToDate, {});
+                Q_EMIT itemChecked(filePath, { UpdateState::UpToDate, {}, {}, {}, {} });
                 finishOneCheck(false);
             } else {
                 const QString ver = remoteSha1.left(8);
-                Q_EMIT updateFound(filePath, ver, zsyncUrl);
-                Q_EMIT itemChecked(filePath, CheckResult::UpdateAvailable, {});
+                Q_EMIT itemChecked(filePath, { UpdateState::UpdateAvailable, ver, zsyncUrl, {}, {} });
                 finishOneCheck(true);
             }
         });
@@ -218,6 +239,10 @@ void AppImageUpdateManager::downloadUpdate(const QString &filePath,
                                            const QString &appIconId,
                                            const QString &currentVersion)
 {
+    if (url.isEmpty() || loadUpdateSource(filePath).releaseOnly) {
+        Q_EMIT downloadFinished(filePath, false);
+        return;
+    }
     m_replacedVersion.insert(filePath, currentVersion);
     if (!QUrl(url).path().endsWith(QLatin1String(".zsync"), Qt::CaseInsensitive)) {
         // Direct .AppImage download (release asset without a .zsync file, or a direct URL source).

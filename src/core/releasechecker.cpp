@@ -126,6 +126,10 @@ void ReleaseChecker::checkReleases(const QUrl &url, bool github)
             return;
         }
 
+        if (m_source.releaseOnly) {
+            Q_EMIT checkFinished(Result::ReleaseOnly, tag, {});
+            return;
+        }
         const QString pattern = github ? m_parts.value(4) : QString();
         const QJsonArray assets = release.value(QLatin1String("assets")).toArray();
         if (!m_source.assetPattern.isEmpty()) {

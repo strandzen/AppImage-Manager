@@ -28,6 +28,7 @@ PlasmoidItem {
     readonly property int stateFailed: 4
     readonly property int stateUpdating: 5
     readonly property int statePinned: 6
+    readonly property int stateReleaseOnly: 7
 
     property var daemonState: ({ updateCount: 0, updatingCount: 0, checking: false, schedule: "", items: [] })
     // False until the background checker answers (D-Bus starts it on our first call).
@@ -355,6 +356,7 @@ PlasmoidItem {
                                         return d.version ? i18ndc("appimagemanager", "old → new version", "%1 → %2", d.version, d.newVersion)
                                                          : d.newVersion
                                     case root.stateUpdating: return i18nd("appimagemanager", "Updating to %1…", d.newVersion)
+                                    case root.stateReleaseOnly: return i18nd("appimagemanager", "GitHub %1 · Release alerts only", d.newVersion)
                                     case root.stateUpToDate: return i18nd("appimagemanager", "Up to date")
                                     case root.stateNoSource: return i18nd("appimagemanager", "No update source")
                                     case root.statePinned:   return i18ndc("appimagemanager", "app is never updated", "Pinned")
@@ -365,6 +367,16 @@ PlasmoidItem {
                                     }
                                 }
                             }
+                        }
+
+                        PlasmaComponents3.ToolButton {
+                            visible: !!row.modelData.releasePage
+                            text: i18nd("appimagemanager", "View Release")
+                            icon.name: "internet-services"
+                            display: PlasmaComponents3.AbstractButton.IconOnly
+                            PlasmaComponents3.ToolTip.text: text
+                            PlasmaComponents3.ToolTip.visible: hovered
+                            onClicked: Qt.openUrlExternally(row.modelData.releasePage)
                         }
 
                         PlasmaComponents3.ProgressBar {

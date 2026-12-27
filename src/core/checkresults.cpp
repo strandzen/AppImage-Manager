@@ -18,7 +18,7 @@ static KSharedConfig::Ptr stateConfig()
 static bool isStored(UpdateState state)
 {
     return state == UpdateState::UpToDate || state == UpdateState::UpdateAvailable
-        || state == UpdateState::Failed;
+        || state == UpdateState::Failed || state == UpdateState::ReleaseOnly;
 }
 
 static QStringList toEntry(const CheckResult &result)
@@ -68,6 +68,17 @@ void saveCheckResult(const QString &fileName, const CheckResult &result)
     else
         group.deleteEntry(fileName);
     config->sync();
+}
+
+bool markReleaseSeen(const QString &fileName, const QString &page)
+{
+    // Separate from downloadable updates. The URL includes both repository and tag.
+    KConfigGroup seen = stateConfig()->group(QStringLiteral("ReleaseAnnouncements"));
+    if (page.isEmpty() || seen.readEntry(fileName, QString()) == page)
+        return false;
+    seen.writeEntry(fileName, page);
+    seen.sync();
+    return true;
 }
 
 QDateTime loadLastCheck()

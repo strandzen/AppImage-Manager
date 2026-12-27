@@ -33,6 +33,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -204,16 +205,9 @@ UpdateDaemon::UpdateDaemon(QObject *parent)
             this, &UpdateDaemon::onDownloadAppeared);
 
     // ── Update manager ────────────────────────────────────────────────────────
-    connect(m_updates, &AppImageUpdateManager::updateFound, this,
-            [this](const QString &path, const QString &version, const QString &url) {
-        m_model->setState(path, TrayModel::UpdateAvailable, version, url);
-    });
     connect(m_updates, &AppImageUpdateManager::itemChecked, this,
-            [this](const QString &path, AppImageUpdateManager::CheckResult result, const QString &reason) {
-        if (result == AppImageUpdateManager::CheckResult::UpToDate)
-            m_model->setState(path, TrayModel::UpToDate);
-        else if (result == AppImageUpdateManager::CheckResult::Failed)
-            m_model->setState(path, TrayModel::Failed, {}, {}, reason);
+            [this](const QString &path, const CheckResult &result) {
+        m_model->setState(path, static_cast<TrayModel::State>(result.state), result.newVersion, result.url, result.reason);
     });
     connect(m_updates, &AppImageUpdateManager::checkFinished, this, &UpdateDaemon::onCheckFinished);
     connect(m_updates, &AppImageUpdateManager::downloadProgress, m_model, &TrayModel::setProgress);
@@ -423,11 +417,14 @@ void UpdateDaemon::applyMetadata(const QString &path, const AppImageInfo &info)
             QTimer::singleShot(kReadSettle, this, &UpdateDaemon::tick);
         }
     }
+    const auto source = loadUpdateSource(path);
     if (isPinned(path))
         item.state = TrayModel::Pinned;
-    else if (!isSupportedUpdateInfo(effectiveUpdateInfo(info.updateInfo, loadUpdateSource(path))))
+    else if (!isSupportedUpdateInfo(effectiveUpdateInfo(info.updateInfo, source)))
         item.state = TrayModel::NoSource;
-    else if (item.state == TrayModel::NoSource || item.state == TrayModel::Pinned)
+    else if (item.state == TrayModel::NoSource || item.state == TrayModel::Pinned
+             || (item.state == TrayModel::UpdateAvailable && source.releaseOnly)
+             || (item.state == TrayModel::ReleaseOnly && !source.releaseOnly))
         item.state = TrayModel::NotChecked; // a source was set, or the pin removed, since
 
     m_model->upsert(item);
@@ -506,16 +503,21 @@ void UpdateDaemon::ReloadState()
         }
         const QString key = QFileInfo(item.path).fileName();
         const auto it = results.constFind(key);
+        const auto source = loadUpdateSource(item.path);
         // Editing a source removes its result. Discard any old download in the tray too.
-        if (it == results.cend() || it->versionAtCheck != item.version) {
-            const bool source = isSupportedUpdateInfo(effectiveUpdateInfo(item.updateInfo, loadUpdateSource(item.path)));
-            m_model->setState(item.path, source ? TrayModel::NotChecked : TrayModel::NoSource);
+        if (it == results.cend() || it->versionAtCheck != item.version
+            || (it->state == UpdateState::UpdateAvailable && source.releaseOnly)
+            || (it->state == UpdateState::ReleaseOnly && !source.releaseOnly)) {
+            const bool supported = isSupportedUpdateInfo(effectiveUpdateInfo(item.updateInfo, source));
+            m_model->setState(item.path, supported ? TrayModel::NotChecked : TrayModel::NoSource);
             continue;
         }
         m_model->setState(item.path, static_cast<TrayModel::State>(it->state), it->newVersion, it->url, it->reason);
         // Seen in the main window: no notification for it later.
         if (it->state == UpdateState::UpdateAvailable)
             announced.writeEntry(key, it->newVersion);
+        else if (it->state == UpdateState::ReleaseOnly)
+            markReleaseSeen(key, releasePage(source, it->newVersion));
     }
     announced.sync();
     updateSchedule();
@@ -528,6 +530,19 @@ void UpdateDaemon::notifyNewUpdates()
     KConfigGroup announced = stateGroup(QStringLiteral("TrayAnnounced"));
     QStringList lines;
     for (const TrayModel::Item &item : m_model->items()) {
+        if (item.state == TrayModel::ReleaseOnly) {
+            const QString page = releasePage(loadUpdateSource(item.path), item.newVersion);
+            if (!markReleaseSeen(QFileInfo(item.path).fileName(), page))
+                continue;
+            auto *alert = new KNotification(QStringLiteral("updateAvailable"), KNotification::CloseOnTimeout, this);
+            alert->setTitle(i18n("New GitHub release for %1", item.name));
+            alert->setText(item.newVersion.toHtmlEscaped());
+            alert->setIconName(QStringLiteral("appimagemanager"));
+            connect(alert->addDefaultAction(i18n("View Release")), &KNotificationAction::activated,
+                    this, [page]() { QDesktopServices::openUrl(QUrl(page)); });
+            alert->sendEvent();
+            continue;
+        }
         if (item.state != TrayModel::UpdateAvailable)
             continue;
         const QString key = QFileInfo(item.path).fileName();
@@ -565,7 +580,7 @@ void UpdateDaemon::updateAll()
     if (m_model->checking())
         return;
     for (const TrayModel::Item &item : QList<TrayModel::Item>(m_model->items())) {
-        if (item.state != TrayModel::UpdateAvailable || item.url.isEmpty())
+        if (item.state != TrayModel::UpdateAvailable || item.url.isEmpty() || loadUpdateSource(item.path).releaseOnly)
             continue;
         m_model->setState(item.path, TrayModel::Updating, item.newVersion, item.url);
         m_updates->downloadUpdate(item.path, item.url, item.name, item.appIconId, item.version);
@@ -621,6 +636,8 @@ QString UpdateDaemon::State() const
             { QStringLiteral("version"),    item.version },
             { QStringLiteral("state"),      static_cast<int>(item.state) },
             { QStringLiteral("newVersion"), item.newVersion },
+            { QStringLiteral("releasePage"), item.state == TrayModel::ReleaseOnly
+                  ? releasePage(loadUpdateSource(item.path), item.newVersion) : QString() },
             { QStringLiteral("progress"),   item.progress },
             { QStringLiteral("reason"),     item.reason },
         });

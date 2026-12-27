@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 
 #include "../src/core/appsettings.h"
+#include "../src/gui/appimageupdate.h"
 #include "../src/gui/appimageiconprovider.h"
 #include "../src/gui/appimagelistmodel.h"
 #include "../src/gui/appimagesortfiltermodel.h"
@@ -106,6 +107,29 @@ private Q_SLOTS:
             QCOMPARE(saved.value(it.key()), it.value());
         QVERIFY(m_proxy->setUpdateSource(0, {}, {}, false));
         QVERIFY(m_proxy->updateSource(0).value(QStringLiteral("tagPrefix")).toString().isEmpty());
+    }
+
+    void notificationIsNotAnUpdate()
+    {
+        const auto path = writeStub(m_tmp.path(), QStringLiteral("Alert.AppImage"), 100);
+        m_model->scan();
+        QTRY_VERIFY(!m_model->isScanning());
+        QVERIFY(m_proxy->setUpdateSource(0, QStringLiteral("o/r"), {}, false,
+                                         { { QStringLiteral("releaseOnly"), true } }));
+        QVERIFY(m_proxy->updateSource(0).value(QStringLiteral("releaseOnly")).toBool());
+        auto *manager = m_model->findChild<AppImageUpdateManager *>();
+        QVERIFY(manager);
+        manager->itemChecked(path, { UpdateState::ReleaseOnly, QStringLiteral("v2"), {}, {}, {} });
+        QCOMPARE(m_model->releaseOnlyCount(), 1);
+        QCOMPARE(m_model->updateCount(), 0);
+        QVERIFY(!m_model->hasPendingUpdate(0));
+        const auto item = m_model->itemData(0);
+        QVERIFY(!item.value(QStringLiteral("updateAvailable")).toBool());
+        QCOMPARE(item.value(QStringLiteral("releasePage")).toString(), QStringLiteral("https://github.com/o/r/releases/tag/v2"));
+        QSignalSpy downloads(manager, &AppImageUpdateManager::downloadFinished);
+        m_model->downloadUpdate(0);
+        QCOMPARE(downloads.size(), 0);
+        QVERIFY(m_proxy->setUpdateSource(0, {}, {}, false));
     }
 
     void disappearedFile_emitsRowsRemoved()

@@ -140,24 +140,16 @@ AppImageListModel::AppImageListModel(AppImageIconProvider *iconProvider, QObject
         Q_EMIT updateCheckFinished(found, failures);
     });
 
-    connect(m_updateManager, &AppImageUpdateManager::updateFound,
-            this, [this](const QString &filePath, const QString &version, const QString &url) {
-                const int row = findRowByPath(filePath);
-                if (row < 0) return;
-                Item &item = m_items[row];
-                item.updateVersion   = version;
-                item.updateUrl       = url;
-                // itemChecked follows and sets the state.
-            });
     connect(m_updateManager, &AppImageUpdateManager::itemChecked, this,
-            [this](const QString &filePath, AppImageUpdateManager::CheckResult result, const QString &reason) {
+            [this](const QString &filePath, const CheckResult &result) {
                 const int row = findRowByPath(filePath);
                 if (row < 0 || m_items.at(row).isUpdating) return;
-                setRowState(row, result == AppImageUpdateManager::CheckResult::UpdateAvailable
-                                     ? int(UpdateState::UpdateAvailable)
-                                 : result == AppImageUpdateManager::CheckResult::UpToDate
-                                     ? int(UpdateState::UpToDate) : int(UpdateState::Failed),
-                            reason);
+                Item &item = m_items[row];
+                item.updateVersion = result.newVersion;
+                item.updateUrl = result.url;
+                if (result.state == UpdateState::ReleaseOnly)
+                    markReleaseSeen(item.info.originalName, releasePage(loadUpdateSource(filePath), result.newVersion));
+                setRowState(row, int(result.state), result.reason);
             });
 
     connect(m_updateManager, &AppImageUpdateManager::downloadProgress,
@@ -202,7 +194,7 @@ AppImageListModel::AppImageListModel(AppImageIconProvider *iconProvider, QObject
 
 void AppImageListModel::recountUpdates()
 {
-    int updates = 0, upToDate = 0, failed = 0, notChecked = 0, noSource = 0, pinned = 0;
+    int updates = 0, upToDate = 0, failed = 0, notChecked = 0, noSource = 0, pinned = 0, releaseOnly = 0;
     qint64 size = 0;
     for (const Item &item : std::as_const(m_items)) {
         size += item.info.fileSize;
@@ -211,17 +203,20 @@ void AppImageListModel::recountUpdates()
         case UpdateState::UpToDate:        ++upToDate; break;
         case UpdateState::Failed:          ++failed; break;
         case UpdateState::NoSource:        ++noSource; break;
+        case UpdateState::ReleaseOnly:     ++releaseOnly; break;
         case UpdateState::Pinned:          ++pinned; break;
         default:                           ++notChecked; break;
         }
     }
     if (upToDate != m_upToDateCount || failed != m_failedCount || notChecked != m_notCheckedCount
-        || noSource != m_noSourceCount || pinned != m_pinnedCount || size != m_totalSize) {
+        || noSource != m_noSourceCount || pinned != m_pinnedCount
+        || releaseOnly != m_releaseOnlyCount || size != m_totalSize) {
         m_upToDateCount = upToDate;
         m_failedCount = failed;
         m_notCheckedCount = notChecked;
         m_noSourceCount = noSource;
         m_pinnedCount = pinned;
+        m_releaseOnlyCount = releaseOnly;
         m_totalSize = size;
         Q_EMIT stateSummaryChanged();
     }
@@ -264,15 +259,16 @@ void AppImageListModel::setSectionMode(int mode)
 int AppImageListModel::statusRank(int row) const
 {
     if (row < 0 || row >= m_items.size())
-        return 5;
+        return 6;
     const Item &item = m_items.at(row);
     if (hasUpdate(item) || item.isUpdating)
         return 0;
     switch (static_cast<UpdateState>(item.updateState)) {
     case UpdateState::Failed:     return 1;
     case UpdateState::UpToDate:   return 2;
-    case UpdateState::NoSource:   return 4;
-    case UpdateState::Pinned:     return 5;
+    case UpdateState::ReleaseOnly: return 4;
+    case UpdateState::NoSource:   return 5;
+    case UpdateState::Pinned:     return 6;
     default:                      return 3;
     }
 }
@@ -297,12 +293,14 @@ void AppImageListModel::applyStoredResult(Item &item) const
         item.updateState = int(UpdateState::Pinned);
         return;
     }
-    if (!isSupportedUpdateInfo(effectiveUpdateInfo(item.info.updateInfo, loadUpdateSource(item.filePath)))) {
+    const auto source = loadUpdateSource(item.filePath);
+    if (!isSupportedUpdateInfo(effectiveUpdateInfo(item.info.updateInfo, source))) {
         item.updateState = int(UpdateState::NoSource);
         return;
     }
     const auto it = m_results.constFind(item.info.originalName);
-    if (it != m_results.cend() && it->versionAtCheck == normalizeVersion(item.info.version)) {
+    if (it != m_results.cend() && it->versionAtCheck == normalizeVersion(item.info.version)
+        && (it->state == UpdateState::Failed || (it->state == UpdateState::ReleaseOnly) == source.releaseOnly)) {
         item.updateState = int(it->state);
         item.updateVersion = it->newVersion;
         item.updateUrl = it->url;
@@ -519,6 +517,7 @@ QString AppImageListModel::listSection(const Item &item) const
         case UpdateState::Failed:   return i18nc("list section", "Check failed");
         case UpdateState::UpToDate: return i18nc("list section", "Up to date");
         case UpdateState::NoSource: return i18nc("list section", "No update source");
+        case UpdateState::ReleaseOnly: return i18nc("list section", "Release alerts only");
         case UpdateState::Pinned:   return i18nc("list section", "Pinned");
         default:                    return i18nc("list section", "Not checked yet");
         }
@@ -863,6 +862,7 @@ QVariantMap AppImageListModel::updateSource(int row) const
         { QStringLiteral("prerelease"), source.prerelease },
         { QStringLiteral("tagPrefix"), source.tagPrefix },
         { QStringLiteral("assetPattern"), source.assetPattern },
+        { QStringLiteral("releaseOnly"), source.releaseOnly },
         { QStringLiteral("embedded"), item.info.updateInfo },
         { QStringLiteral("embeddedLabel"), describeUpdateInfo(item.info.updateInfo) },
     };
@@ -1106,6 +1106,7 @@ bool AppImageListModel::setUpdateSource(int row, const QString &input, const QSt
     if (source.type == UpdateSourceType::GitHub) {
         source.tagPrefix = options.value(QStringLiteral("tagPrefix")).toString().trimmed();
         source.assetPattern = options.value(QStringLiteral("assetPattern")).toString().trimmed();
+        source.releaseOnly = options.value(QStringLiteral("releaseOnly")).toBool();
     }
 
     Item &item = m_items[row];
@@ -1144,7 +1145,8 @@ void AppImageListModel::downloadUpdate(int row)
 {
     if (row < 0 || row >= m_items.size()) return;
     Item &item = m_items[row];
-    if (!hasUpdate(item) || item.updateUrl.isEmpty() || item.isUpdating) return;
+    if (!hasUpdate(item) || item.updateUrl.isEmpty() || item.isUpdating || loadUpdateSource(item.filePath).releaseOnly)
+        return;
 
     item.isUpdating     = true;
     item.updateProgress = 0;
@@ -1231,7 +1233,8 @@ QVariantMap AppImageListModel::itemData(int row) const
     if (row < 0 || row >= m_items.size())
         return {};
     const Item &item = m_items.at(row);
-    const QString effective = effectiveUpdateInfo(item.info.updateInfo, loadUpdateSource(item.filePath));
+    const auto source = loadUpdateSource(item.filePath);
+    const QString effective = effectiveUpdateInfo(item.info.updateInfo, source);
     return {
         { QStringLiteral("filePath"),        item.filePath                                },
         { QStringLiteral("cleanName"),       item.info.cleanName                          },
@@ -1268,6 +1271,8 @@ QVariantMap AppImageListModel::itemData(int row) const
         { QStringLiteral("previousVersion"), previousVersion(item.filePath)                },
         { QStringLiteral("updateSourceLabel"), describeUpdateInfo(effective)                },
         { QStringLiteral("updateSourceUrl"),   updateSourceWebUrl(effective)                },
+        { QStringLiteral("releasePage"), item.updateState == int(UpdateState::ReleaseOnly)
+              ? releasePage(source, item.updateVersion) : QString() },
     };
 }
 

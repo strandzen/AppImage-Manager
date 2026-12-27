@@ -19,6 +19,7 @@ Window {
     readonly property int stateFailed: 4
     readonly property int stateUpdating: 5
     readonly property int statePinned: 6
+    readonly property int stateReleaseOnly: 7
 
     readonly property bool busy: trayModel.checking || trayModel.updatingCount > 0
 
@@ -176,6 +177,7 @@ Window {
                                     return d.version ? i18nc("old → new version", "%1 → %2", d.version, d.newVersion)
                                                      : d.newVersion
                                 case root.stateUpdating:     return i18n("Updating to %1…", d.newVersion)
+                                case root.stateReleaseOnly: return i18n("GitHub %1 · Release alerts only", d.newVersion)
                                 case root.stateUpToDate:     return i18n("Up to date")
                                 case root.stateNoSource:     return i18n("No update source")
                                 case root.statePinned:       return i18nc("app is never updated", "Pinned")
@@ -185,6 +187,16 @@ Window {
                                 }
                             }
                             reserveSpaceForSubtitle: true
+                        }
+
+                        Controls.ToolButton {
+                            visible: !!row.modelData.releasePage
+                            text: i18n("View Release")
+                            icon.name: "internet-services"
+                            display: Controls.AbstractButton.IconOnly
+                            Controls.ToolTip.text: text
+                            Controls.ToolTip.visible: hovered
+                            onClicked: Qt.openUrlExternally(row.modelData.releasePage)
                         }
 
                         Controls.ProgressBar {

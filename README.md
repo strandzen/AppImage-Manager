@@ -190,6 +190,8 @@ Open them from the menu (☰), or with Ctrl+,. The pages are listed on the left:
 
 **Choosing a GitHub build.** In **Update Source…**, enter the repository and optionally set a case-sensitive tag prefix (for example, `nightly-`) and an asset filename or glob (for example, `Editor-*-x86_64.AppImage`). With either filter set, checks and release notes use the 100 most recent release entries from the GitHub API. The newest publication in that channel wins. Drafts are skipped and pre-releases require **Include pre-releases**. If the requested file is missing or incompatible, the check fails. Clear both fields to restore automatic selection.
 
+**Release notifications only.** If an app distributes its binaries separately, enable this option for its GitHub repository in **Update Source…**. The dashboard and tray show the newest tag and a **View Release** link. The background checker announces a new tag once. Manual checks also mark it as seen. You can still filter tags and include pre-releases. The asset field is ignored and the app is excluded from downloads and **Update All**.
+
 **An AppImage never gets updates.** It probably doesn't say where it is released. Click ⋯ → **Update Source…** and paste its repository or download link. The line under the field shows what was detected; pick another type there if it guessed wrong.
 
 **I rebuilt with makepkg but nothing changed.** Use `makepkg -sif`, see [Arch Linux](#arch-linux). Then close AppImage Manager completely and start it again: a window that is still open just comes to the front.
