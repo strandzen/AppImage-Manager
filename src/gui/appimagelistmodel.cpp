@@ -140,24 +140,15 @@ AppImageListModel::AppImageListModel(AppImageIconProvider *iconProvider, QObject
         Q_EMIT updateCheckFinished(found, failures);
     });
 
-    connect(m_updateManager, &AppImageUpdateManager::updateFound,
-            this, [this](const QString &filePath, const QString &version, const QString &url) {
-                const int row = findRowByPath(filePath);
-                if (row < 0) return;
-                Item &item = m_items[row];
-                item.updateVersion   = version;
-                item.updateUrl       = url;
-                // itemChecked follows and sets the state.
-            });
     connect(m_updateManager, &AppImageUpdateManager::itemChecked, this,
-            [this](const QString &filePath, AppImageUpdateManager::CheckResult result, const QString &reason) {
+            [this](const QString &filePath, const CheckResult &result) {
                 const int row = findRowByPath(filePath);
                 if (row < 0 || m_items.at(row).isUpdating) return;
-                setRowState(row, result == AppImageUpdateManager::CheckResult::UpdateAvailable
-                                     ? int(UpdateState::UpdateAvailable)
-                                 : result == AppImageUpdateManager::CheckResult::UpToDate
-                                     ? int(UpdateState::UpToDate) : int(UpdateState::Failed),
-                            reason);
+                Item &item = m_items[row];
+                item.updateVersion = result.newVersion;
+                item.updateUrl = result.url;
+                item.updateContext = result.context;
+                setRowState(row, int(result.state), result.reason);
             });
 
     connect(m_updateManager, &AppImageUpdateManager::downloadProgress,
@@ -169,12 +160,22 @@ AppImageListModel::AppImageListModel(AppImageIconProvider *iconProvider, QObject
             });
 
     connect(m_updateManager, &AppImageUpdateManager::downloadFinished,
-            this, [this](const QString &filePath, bool success) {
+            this, [this](const QString &filePath, bool success, bool superseded) {
                 const int row = findRowByPath(filePath);
                 if (row < 0) return;
                 Item &item = m_items[row];
                 item.isUpdating = false;
-                if (success) {
+                if (superseded) {
+                    m_results.remove(item.info.originalName);
+                    saveCheckResult(item.info.originalName, {});
+                    item.updateState = int(UpdateState::NotChecked);
+                    item.updateUrl.clear();
+                    item.updateVersion.clear();
+                    item.updateContext.clear();
+                    applyStoredResult(item);
+                    notifyDaemon();
+                } else if (success) {
+                    item.updateContext.clear();
                     // Remember the release (or direct-download build) now installed, so
                     // AppImages without a usable version string stop showing the update.
                     if (isReleaseUpdateInfo(effectiveUpdateInfo(item.info.updateInfo, loadUpdateSource(filePath))))
@@ -184,7 +185,8 @@ AppImageListModel::AppImageListModel(AppImageIconProvider *iconProvider, QObject
                     item.updateState     = int(UpdateState::UpToDate);
                     item.updateReason.clear();
                     item.updateProgress  = 0;
-                    const CheckResult result{ UpdateState::UpToDate, {}, {}, installed, {} };
+                    const CheckResult result{ UpdateState::UpToDate, {}, {}, installed, {},
+                                              updateContext(filePath, loadUpdateSource(filePath)) };
                     m_results.insert(item.info.originalName, result);
                     saveCheckResult(item.info.originalName, result);
                     notifyDaemon();
@@ -194,7 +196,7 @@ AppImageListModel::AppImageListModel(AppImageIconProvider *iconProvider, QObject
                 Q_EMIT dataChanged(index(row, 0), index(row, 0),
                                    {IsUpdatingRole, UpdateAvailableRole, UpdateStateRole, UpdateProgressRole,
                                     ListSectionRole});
-                if (!success)
+                if (!success && !superseded)
                     sendError(this, i18n("Update Failed"),
                               i18n("%1 could not be updated.", item.cachedDisplayName));
             });
@@ -293,19 +295,25 @@ void AppImageListModel::applyStoredResult(Item &item) const
     if (!item.metadataLoaded || item.isUpdating)
         return;
     item.updateReason.clear();
+    item.updateUrl.clear();
+    item.updateVersion.clear();
+    item.updateContext.clear();
+    const auto source = loadUpdateSource(item.filePath);
     if (isPinned(item.filePath)) {
         item.updateState = int(UpdateState::Pinned);
         return;
     }
-    if (!isSupportedUpdateInfo(effectiveUpdateInfo(item.info.updateInfo, loadUpdateSource(item.filePath)))) {
+    if (!isSupportedUpdateInfo(effectiveUpdateInfo(item.info.updateInfo, source))) {
         item.updateState = int(UpdateState::NoSource);
         return;
     }
     const auto it = m_results.constFind(item.info.originalName);
-    if (it != m_results.cend() && it->versionAtCheck == normalizeVersion(item.info.version)) {
+    if (it != m_results.cend() && it->matchesVersion(normalizeVersion(item.info.version))
+        && it->matches(updateContext(item.filePath, source))) {
         item.updateState = int(it->state);
         item.updateVersion = it->newVersion;
         item.updateUrl = it->url;
+        item.updateContext = it->context;
         item.updateReason = it->reason;
     } else {
         item.updateState = int(UpdateState::NotChecked);
@@ -329,7 +337,7 @@ void AppImageListModel::storeResults()
             continue;
         results.insert(item.info.originalName,
                        { static_cast<UpdateState>(item.updateState), item.updateVersion, item.updateUrl,
-                         normalizeVersion(item.info.version), item.updateReason });
+                         normalizeVersion(item.info.version), item.updateReason, item.updateContext });
     }
     saveCheckResults(results);
     m_results = loadCheckResults(); // only the stored states
@@ -858,9 +866,12 @@ QVariantMap AppImageListModel::updateSource(int row) const
     if (source.type == UpdateSourceType::Forgejo)
         input = QStringLiteral("https://") + source.value;
     return {
+        { QStringLiteral("filePath"), item.filePath },
         { QStringLiteral("input"), input },
         { QStringLiteral("type"), updateSourceTypeName(source.type) },
         { QStringLiteral("prerelease"), source.prerelease },
+        { QStringLiteral("tagPrefix"), source.tagPrefix },
+        { QStringLiteral("assetPattern"), source.assetPattern },
         { QStringLiteral("embedded"), item.info.updateInfo },
         { QStringLiteral("embeddedLabel"), describeUpdateInfo(item.info.updateInfo) },
     };
@@ -1032,13 +1043,14 @@ void AppImageListModel::checkSignature(int row)
 
 void AppImageListModel::fetchReleaseNotes(int row)
 {
+    const auto requestId = ++m_notesRequest;
     if (row < 0 || row >= m_items.size()) return;
     const Item &item = m_items.at(row);
     const QString path = item.filePath;
     const UpdateSource source = loadUpdateSource(path);
     const QString info = effectiveUpdateInfo(item.info.updateInfo, source);
     const QString page = updateSourceWebUrl(info) + QStringLiteral("/releases");
-    const QUrl url = releaseListUrl(info);
+    const QUrl url = releaseListUrl(info, source.filtersReleases());
     if (!url.isValid()) {
         Q_EMIT releaseNotesReady(path, {}, {}, i18n("This app's update source has no release notes."));
         return;
@@ -1049,16 +1061,22 @@ void AppImageListModel::fetchReleaseNotes(int row)
     request.setTransferTimeout(20000);
     QNetworkReply *reply = m_network->get(request);
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, path, page, version = item.info.version, tag = source.installedTag,
-             prerelease = source.prerelease]() {
+            [this, reply, path, page, version = item.info.version, source,
+             requestId, context = updateContext(path, source)]() {
         reply->deleteLater();
+        if (requestId != m_notesRequest)
+            return;
+        if (context.isEmpty() || context != updateContext(path, loadUpdateSource(path))) {
+            Q_EMIT releaseNotesReady(path, {}, {}, i18n("The update source or file changed. Reopen the release notes."));
+            return;
+        }
         if (reply->error() != QNetworkReply::NoError) {
             Q_EMIT releaseNotesReady(path, {}, page, ReleaseChecker::describeReplyError(reply, true));
             return;
         }
         QVariantList notes;
         const QLocale locale;
-        for (const ReleaseNote &note : pickReleaseNotes(reply->readAll(), version, tag, prerelease)) {
+        for (const ReleaseNote &note : pickReleaseNotes(reply->readAll(), version, source)) {
             notes.append(QVariantMap{
                 { QStringLiteral("tag"), note.tag },
                 { QStringLiteral("name"), note.name },
@@ -1094,15 +1112,24 @@ bool AppImageListModel::restorePrevious(int row)
     return true;
 }
 
-bool AppImageListModel::setUpdateSource(int row, const QString &input, const QString &type, bool prerelease)
+bool AppImageListModel::setUpdateSource(int row, const QString &input, const QString &type, bool prerelease,
+                                         const QVariantMap &options)
 {
+    // Proxy rows may move while the dialog is open.
+    if (options.contains(QStringLiteral("filePath")))
+        row = findRowByPath(options.value(QStringLiteral("filePath")).toString());
     if (row < 0 || row >= m_items.size()) return false;
     UpdateSource source = parseUpdateSourceInput(input, updateSourceTypeFromName(type));
     if (source.type == UpdateSourceType::None && !input.trimmed().isEmpty())
         return false;
     source.prerelease = prerelease;
+    if (source.type == UpdateSourceType::GitHub) {
+        source.tagPrefix = options.value(QStringLiteral("tagPrefix")).toString().trimmed();
+        source.assetPattern = options.value(QStringLiteral("assetPattern")).toString().trimmed();
+    }
 
     Item &item = m_items[row];
+    if (item.isUpdating) return false;
     saveUpdateSource(item.filePath, source);
     // The old result belongs to the old source: forget it (not checked yet, or no source).
     item.updateVersion.clear();
@@ -1138,14 +1165,14 @@ void AppImageListModel::downloadUpdate(int row)
 {
     if (row < 0 || row >= m_items.size()) return;
     Item &item = m_items[row];
-    if (item.updateUrl.isEmpty() || item.isUpdating) return;
+    if (!hasUpdate(item) || item.updateUrl.isEmpty() || item.isUpdating) return;
 
     item.isUpdating     = true;
     item.updateProgress = 0;
     Q_EMIT dataChanged(index(row, 0), index(row, 0), {IsUpdatingRole, UpdateProgressRole});
 
     m_updateManager->downloadUpdate(item.filePath, item.updateUrl,
-                                    item.cachedDisplayName, item.info.appId, item.info.version);
+                                    item.cachedDisplayName, item.info.appId, item.info.version, item.updateContext);
 }
 
 // ── Private helpers ───────────────────────────────────────────────────────────

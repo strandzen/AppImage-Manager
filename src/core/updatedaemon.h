@@ -91,7 +91,7 @@ private:
     void applyMetadata(const QString &path, const AppImageInfo &info);
     void runCheck(const QStringList &paths, bool scheduled);
     void onCheckFinished(int updatesFound, int networkFailures);
-    void onDownloadFinished(const QString &path, bool success);
+    void onDownloadFinished(const QString &path, bool success, bool superseded);
     void notifyNewUpdates();
     void saveResults() const;
     bool isOnline() const;
@@ -107,6 +107,7 @@ private:
     KDirWatch             *m_dirWatch;
     QString                m_watchedDir;
     QSet<QString>          m_pendingReads;   // changed files, read after a short settle
+    QSet<QString>          m_freshChecks; // rows received but not yet persisted
     QSet<QString>          m_recheck;        // files to check again (changed while an update was pending)
     QThreadPool            m_readerPool;
 

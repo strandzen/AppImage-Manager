@@ -51,7 +51,7 @@ void TrayModel::remove(const QString &path)
 }
 
 void TrayModel::setState(const QString &path, State state, const QString &newVersion, const QString &url,
-                         const QString &reason)
+                         const QString &reason, const QString &context)
 {
     const int r = row(path);
     if (r < 0)
@@ -60,6 +60,7 @@ void TrayModel::setState(const QString &path, State state, const QString &newVer
     item.state = state;
     item.newVersion = newVersion;
     item.url = url;
+    item.context = context;
     item.reason = state == Failed ? reason : QString();
     if (state != Updating)
         item.progress = 0;

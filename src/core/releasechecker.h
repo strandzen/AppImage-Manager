@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QJsonArray>
+#include "updatesource.h"
 #include <QObject>
 #include <QString>
 #include <QUrl>
@@ -75,6 +76,6 @@ private:
     QString m_filePath;
     QString m_fileName;
     QString m_currentVersion;
-    QString m_installedTag;
+    UpdateSource m_source;
     QString m_error;
 };

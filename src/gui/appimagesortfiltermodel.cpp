@@ -169,10 +169,11 @@ QVariantMap AppImageSortFilterModel::updateSource(int proxyRow) const
     return src->updateSource(sourceRowFor(proxyRow));
 }
 
-bool AppImageSortFilterModel::setUpdateSource(int proxyRow, const QString &input, const QString &type, bool prerelease)
+bool AppImageSortFilterModel::setUpdateSource(int proxyRow, const QString &input, const QString &type, bool prerelease,
+                                         const QVariantMap &options)
 {
     auto *src = qobject_cast<AppImageListModel *>(sourceModel());
-    return src && src->setUpdateSource(sourceRowFor(proxyRow), input, type, prerelease);
+    return src && src->setUpdateSource(sourceRowFor(proxyRow), input, type, prerelease, options);
 }
 
 QString AppImageSortFilterModel::environment(int proxyRow) const

@@ -427,10 +427,17 @@ Kirigami.Page {
                                 horizontalPadding: Kirigami.Units.largeSpacing
 
                                 // Why a check failed, on hover.
-                                Controls.ToolTip.text: model.updateReason
-                                Controls.ToolTip.visible: hovered && model.updateState === pageRoot.stateFailed
-                                                          && model.updateReason !== ""
-                                Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+                                Controls.ToolTip {
+                                    visible: parent.hovered && model.updateState === pageRoot.stateFailed
+                                             && model.updateReason !== ""
+                                    delay: Kirigami.Units.toolTipDelay
+                                    text: model.updateReason
+                                    contentItem: Controls.Label {
+                                        text: model.updateReason
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
 
                                 contentItem: RowLayout {
                                     spacing: Kirigami.Units.largeSpacing
@@ -473,6 +480,7 @@ Kirigami.Page {
                                             }
                                             Controls.Label {
                                                 Layout.fillWidth: true
+                                                textFormat: Text.PlainText
                                                 text: pageRoot.rowStatus(model.version, model.updateState,
                                                                          model.updateVersion, model.olderCopyOf)
                                                 elide: Text.ElideRight
@@ -1005,6 +1013,7 @@ Kirigami.Page {
                         }
                         Controls.Label {
                             Layout.fillWidth: true
+                            textFormat: Text.PlainText
                             text: detailsGrid.updateStatus
                             wrapMode: Text.Wrap
                             color: detailsGrid.item.updateState === pageRoot.stateUpdateAvailable

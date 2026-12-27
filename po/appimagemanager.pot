@@ -1908,3 +1908,41 @@ msgstr ""
 msgid ""
 "It starts when you log in. To start it now, run: appimagemanager --daemon"
 msgstr ""
+
+#: src/core/releasechecker.cpp:176
+msgid "No matching asset for %1 in release %2 on this computer"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:195
+msgid "Tag prefix (optional)"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:199
+msgid "All tags"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:202
+msgid "Asset filename or glob (optional)"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:206
+msgid "For example, MyApp-*-x86_64.AppImage"
+msgstr ""
+
+#: qml/UpdateSourceDialog.qml:226
+msgid ""
+"The filename must match exactly, including case. Use * for any text or ? for "
+"one character. A missing match fails the check."
+msgstr ""
+
+#: src/core/releasechecker.cpp:172
+msgid "Multiple AppImages match release %1. Narrow the asset filename or glob."
+msgstr ""
+
+#: src/gui/appimagelistmodel.cpp:1070
+msgid "The update source or file changed. Reopen the release notes."
+msgstr ""
+
+#: qml/UpdateCheckToast.qml:44
+msgid "Update check finished"
+msgstr ""

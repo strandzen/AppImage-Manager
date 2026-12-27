@@ -41,7 +41,8 @@ public:
     // Proxy row of the AppImage at `path`, or -1 (not loaded yet, or filtered out).
     Q_INVOKABLE int rowForPath(const QString &path) const;
     Q_INVOKABLE QVariantMap updateSource(int proxyRow) const;
-    Q_INVOKABLE bool setUpdateSource(int proxyRow, const QString &input, const QString &type, bool prerelease);
+    Q_INVOKABLE bool setUpdateSource(int proxyRow, const QString &input, const QString &type, bool prerelease,
+                                      const QVariantMap &options = {});
     Q_INVOKABLE QString environment(int proxyRow) const;
     Q_INVOKABLE QVariantList setEnvironment(int proxyRow, const QString &text);
     Q_INVOKABLE QVariantMap configFolder(int proxyRow) const;

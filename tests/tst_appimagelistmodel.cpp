@@ -91,6 +91,28 @@ private Q_SLOTS:
         QVERIFY(scanningSpy.count() >= 1);
     }
 
+    void githubOptionsRoundTrip()
+    {
+        writeStub(m_tmp.path(), QStringLiteral("Options.AppImage"), 100);
+        m_model->scan();
+        QTRY_VERIFY(!m_model->isScanning());
+        const QVariantMap options{
+            { QStringLiteral("tagPrefix"), QStringLiteral("dev-") },
+            { QStringLiteral("assetPattern"), QStringLiteral("Editor-*.AppImage") },
+        };
+        auto moved = options;
+        moved.insert(QStringLiteral("filePath"), m_proxy->updateSource(0).value(QStringLiteral("filePath")));
+        QVERIFY(m_model->setUpdateSource(-1, QStringLiteral("o/r"), {}, true, moved));
+        moved.insert(QStringLiteral("filePath"), QStringLiteral("/removed.AppImage"));
+        QVERIFY(!m_proxy->setUpdateSource(0, {}, {}, false, moved));
+        QVERIFY(m_proxy->setUpdateSource(0, QStringLiteral("o/r"), {}, true, options));
+        const auto saved = m_proxy->updateSource(0);
+        for (auto it = options.begin(); it != options.end(); ++it)
+            QCOMPARE(saved.value(it.key()), it.value());
+        QVERIFY(m_proxy->setUpdateSource(0, {}, {}, false));
+        QVERIFY(m_proxy->updateSource(0).value(QStringLiteral("tagPrefix")).toString().isEmpty());
+    }
+
     void disappearedFile_emitsRowsRemoved()
     {
         const QString gone = writeStub(m_tmp.path(), QStringLiteral("ToRemove.AppImage"), 100);

@@ -122,12 +122,14 @@ Kirigami.Dialog {
                     Layout.fillWidth: true
                     level: 2
                     wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
                     text: release.modelData.name || release.modelData.tag
                 }
                 Controls.Label {
                     Layout.fillWidth: true
                     visible: text !== ""
                     color: Kirigami.Theme.disabledTextColor
+                    textFormat: Text.PlainText
                     text: [release.modelData.name && release.modelData.name !== release.modelData.tag ? release.modelData.tag : "",
                            release.modelData.date,
                            release.modelData.prerelease ? i18n("Pre-release") : ""].filter(s => s).join(" · ")

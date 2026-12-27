@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #pragma once
 
-#include <QString>
+#include <QHash>
+#include <QStringList>
 #include "appimagemanager_qml_export.h"
 
 // Per-AppImage update source chosen by the user, overriding (or supplying) the
@@ -23,10 +24,28 @@ struct UpdateSource {
     QString value;
     bool prerelease = false;  // GitHub and Forgejo only
     QString installedTag;     // release tag (or direct-download build marker) installed by the last update
+    QString tagPrefix;
+    QString assetPattern;
+
+    bool operator==(const UpdateSource &) const = default;
+
+    bool filtersReleases() const
+    {
+        return type == UpdateSourceType::GitHub && (!tagPrefix.isEmpty() || !assetPattern.isEmpty());
+    }
 };
 
 APPIMAGEMANAGER_EXPORT UpdateSource loadUpdateSource(const QString &filePath);
-// Saves type, value and prerelease. Type None clears the override. Changing the
+APPIMAGEMANAGER_EXPORT QString fileIdentity(const QString &filePath);
+APPIMAGEMANAGER_EXPORT bool hasUsableVersion(const QString &version);
+
+// Batch validation uses one fresh configuration snapshot. Pinned items are omitted.
+QHash<QString, QString> currentUpdateContexts(const QStringList &paths);
+
+// Binds cached results and downloads to the file and source used for the check.
+APPIMAGEMANAGER_EXPORT QString updateContext(const QString &path, const UpdateSource &source);
+
+// Saves source options. Type None clears the override. Changing the
 // source forgets installedTag, since it belonged to the old source.
 APPIMAGEMANAGER_EXPORT void saveUpdateSource(const QString &filePath, const UpdateSource &source);
 APPIMAGEMANAGER_EXPORT void saveInstalledTag(const QString &filePath, const QString &tag);
