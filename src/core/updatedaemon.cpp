@@ -206,6 +206,7 @@ UpdateDaemon::UpdateDaemon(QObject *parent)
     // ── Update manager ────────────────────────────────────────────────────────
     connect(m_updates, &AppImageUpdateManager::itemChecked, this,
             [this](const QString &path, const CheckResult &result) {
+        m_freshChecks.insert(path);
         m_model->setState(path, static_cast<TrayModel::State>(result.state), result.newVersion, result.url, result.reason, result.context);
     });
     connect(m_updates, &AppImageUpdateManager::checkFinished, this, &UpdateDaemon::onCheckFinished);
@@ -410,7 +411,7 @@ void UpdateDaemon::applyMetadata(const QString &path, const AppImageInfo &info)
         // window): the stored result for this version, if any.
         const auto results = loadCheckResults();
         const auto it = results.constFind(QFileInfo(path).fileName());
-        if (it != results.cend() && it->versionAtCheck == item.version && it->matches(context)) {
+        if (it != results.cend() && it->matchesVersion(item.version) && it->matches(context)) {
             item.state = static_cast<TrayModel::State>(it->state);
             item.newVersion = it->newVersion;
             item.url = it->url;
@@ -460,6 +461,20 @@ void UpdateDaemon::runCheck(const QStringList &paths, bool full)
 
 void UpdateDaemon::onCheckFinished(int updatesFound, int networkFailures)
 {
+    // A dashboard edit can arrive after an individual result but before
+    // this batch is published. Validate the rows, not just the manager count.
+    QStringList paths;
+    for (const auto &item : m_model->items()) {
+        if (!item.context.isEmpty() && item.state != TrayModel::Updating)
+            paths.append(item.path);
+    }
+    const auto contexts = currentUpdateContexts(paths);
+    for (const auto &path : std::as_const(paths)) {
+        const auto *item = m_model->item(path);
+        if (item && item->context != contexts.value(path))
+            m_model->setState(path, contexts.contains(path) ? TrayModel::NotChecked : TrayModel::Pinned);
+    }
+    m_freshChecks.clear();
     m_model->setChecking(false);
     const bool failed = updatesFound < 0 || (m_checkedCount > 0 && networkFailures >= m_checkedCount);
     if (m_fullCheck) {
@@ -506,9 +521,13 @@ void UpdateDaemon::ReloadState()
         const QString key = QFileInfo(item.path).fileName();
         const auto it = results.constFind(key);
         const auto source = loadUpdateSource(item.path);
+        // The dashboard cannot see unsaved results from this batch.
+        const auto current = updateContext(item.path, source);
+        if (m_freshChecks.contains(item.path) && !current.isEmpty() && item.context == current)
+            continue;
         // Editing a source removes its result. Discard any old download in the tray too.
-        if (it == results.cend() || it->versionAtCheck != item.version
-            || !it->matches(updateContext(item.path, source))) {
+        if (it == results.cend() || !it->matchesVersion(item.version)
+            || !it->matches(current)) {
             const bool supported = isSupportedUpdateInfo(effectiveUpdateInfo(item.updateInfo, source));
             m_model->setState(item.path, supported ? TrayModel::NotChecked : TrayModel::NoSource);
             continue;
@@ -586,7 +605,7 @@ void UpdateDaemon::onDownloadFinished(const QString &path, bool success, bool su
         // showing it.
         if (isReleaseUpdateInfo(effectiveUpdateInfo(item->updateInfo, loadUpdateSource(path))))
             saveInstalledTag(path, newVersion);
-        m_model->setState(path, TrayModel::UpToDate);
+        m_model->setState(path, TrayModel::UpToDate, {}, {}, {}, updateContext(path, loadUpdateSource(path)));
         m_updatedNames.append(name);
         readItem(path); // new version, icon
     } else if (superseded) {

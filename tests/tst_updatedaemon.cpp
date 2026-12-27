@@ -35,6 +35,44 @@ class TstUpdateDaemon : public QObject
     const QDateTime now = QDateTime(QDate(2026, 11, 15), QTime(12, 0), QTimeZone::UTC);
 
 private Q_SLOTS:
+    void batchReload()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QTemporaryDir dir;
+        const QString key = QStringLiteral("Batch.AppImage");
+        const auto path = dir.filePath(key);
+        QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        saveUpdateSource(path, source);
+        saveCheckResult(key, {});
+        UpdateDaemon daemon;
+        auto *tray = daemon.findChild<TrayModel *>();
+        auto *manager = daemon.findChild<AppImageUpdateManager *>();
+        QVERIFY(tray && manager);
+        tray->upsert(item(path, key, QStringLiteral("1")));
+        tray->setChecking(true);
+        CheckResult result{UpdateState::UpdateAvailable, QStringLiteral("2"), QStringLiteral("https://x/a"),
+                           QStringLiteral("1"), {}, updateContext(path, source)};
+        manager->itemChecked(path, result);
+        daemon.ReloadState(); // unrelated edit, no result on disk yet
+        QCOMPARE(tray->updateCount(), 1);
+        source.tagPrefix = QStringLiteral("other-");
+        saveUpdateSource(path, source);
+        manager->checkFinished(0, 0); // completion beats the next ReloadState
+        QCOMPARE(tray->updateCount(), 0);
+        QVERIFY(tray->item(path)->url.isEmpty());
+        QVERIFY(!loadCheckResults().contains(key));
+
+        // A fresh installation can have different embedded version and tag.
+        result = {UpdateState::UpToDate, {}, {}, QStringLiteral("other-v2.1"), {}, updateContext(path, source)};
+        saveCheckResult(key, result);
+        tray->upsert(item(path, key, QStringLiteral("2.1")));
+        daemon.ReloadState();
+        QCOMPARE(tray->item(path)->state, TrayModel::UpToDate);
+        saveCheckResult(key, {});
+        saveUpdateSource(path, {});
+    }
+
     void intervals()
     {
         QCOMPARE(UpdateDaemon::intervalDays(0, 7), 0);   // Never

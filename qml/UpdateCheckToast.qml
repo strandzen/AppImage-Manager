@@ -40,6 +40,8 @@ Item {
                 return // shown above the list, with Retry
             toast.resultText = listModel.checkTotal === 0
                 ? i18n("No AppImage has an update source")
+                : updatesFound === 0 && (listModel.failedCount || listModel.notCheckedCount)
+                    ? i18n("Update check finished")
                 : updatesFound === 0 ? i18n("All AppImages are up to date")
                 : i18np("1 update available", "%1 updates available", updatesFound)
             resultTimer.restart()

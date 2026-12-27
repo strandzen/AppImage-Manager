@@ -23,6 +23,13 @@ struct CheckResult {
     QString reason;
     QString context = {}; // source and file at check time, absent in older state files
 
+    // A managed update records the release tag before embedded metadata is
+    // available. A matching context already identifies that exact installation.
+    bool matchesVersion(const QString &version) const
+    {
+        return versionAtCheck == version || (state == UpdateState::UpToDate && !context.isEmpty());
+    }
+
     bool matches(const QString &current) const
     {
         // A legacy URL cannot be attributed to a specific source. Check again first.

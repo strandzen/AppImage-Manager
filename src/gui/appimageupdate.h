@@ -8,10 +8,10 @@
 #include <QHash>
 #include <QObject>
 #include <QTimer>
+#include <QUrl>
 #include <QQueue>
 
 class QNetworkAccessManager;
-class QUrl;
 
 // Handles update checking (release sources via ReleaseChecker — GitHub, Forgejo/Codeberg, direct
 // URL — and plain zsync|, after applying the user's per-AppImage source from updatesource.h) and
@@ -95,6 +95,7 @@ private:
         QString version;
         QString context;
         UpdateSource source;
+        QUrl control = {};
     };
     QHash<QString, InstalledFile> m_replaced;
 

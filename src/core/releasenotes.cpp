@@ -66,10 +66,17 @@ QString cleanReleaseBody(const QString &markdown)
 // number after a prefix (nightly-123) is an opaque publication ID.
 static QString releaseVersion(const QString &tag, const QString &prefix)
 {
-    if (prefix.isEmpty() || hasUsableVersion(tag) || !tag.startsWith(prefix))
+    if (prefix.isEmpty() || !tag.startsWith(prefix))
         return normalizeVersion(tag);
-    const QString suffix = normalizeVersion(tag.mid(prefix.size()));
-    return QVersionNumber::fromString(suffix).segmentCount() >= 2 ? suffix : tag;
+    // A channel can itself start with digits (2026-v), or constrain a
+    // major version (desktop-2.). Preserve the full dotted version.
+    static const QRegularExpression partial(QStringLiteral(R"(\d+(?:\.\d+)*\.?$)"));
+    const auto match = partial.match(prefix);
+    const auto start = match.hasMatch() ? match.capturedStart() : prefix.size();
+    const QString suffix = normalizeVersion(tag.mid(start));
+    if (QVersionNumber::fromString(suffix).segmentCount() >= 2)
+        return suffix;
+    return hasUsableVersion(tag) && start <= 1 ? normalizeVersion(tag) : QString();
 }
 
 bool isNewerRelease(const QString &tag, const QString &metadata, const UpdateSource &source)
@@ -78,7 +85,7 @@ bool isNewerRelease(const QString &tag, const QString &metadata, const UpdateSou
     if (!source.installedTag.isEmpty() && normalizeVersion(source.installedTag) == normalizeVersion(tag))
         return false;
     const QString remote = releaseVersion(tag, source.tagPrefix);
-    if (!source.tagPrefix.isEmpty() && !hasUsableVersion(remote))
+    if (source.filtersReleases() && !hasUsableVersion(remote))
         return tag != (source.installedTag.isEmpty() ? metadata : source.installedTag);
 
     const bool versioned = hasUsableVersion(metadata);
@@ -119,7 +126,7 @@ QList<ReleaseNote> pickReleaseNotes(const QByteArray &json, const QString &insta
     }
     QList<ReleaseNote> newer;
     for (const ReleaseNote &note : std::as_const(all)) {
-        const bool opaque = !source.tagPrefix.isEmpty() && !hasUsableVersion(releaseVersion(note.tag, source.tagPrefix));
+        const bool opaque = source.filtersReleases() && !hasUsableVersion(releaseVersion(note.tag, source.tagPrefix));
         if (source.installedTag.isEmpty() && (!hasUsableVersion(installedVersion) || opaque))
             break;
         if (!isNewerRelease(note.tag, installedVersion, source))
