@@ -85,7 +85,12 @@ void ReleaseChecker::check(const QString &filePath, const QString &embeddedUpdat
 
 // A sidecar is a transport for its binary, not a way to disambiguate builds.
 // Resolve the build among matching files first, then prefer its matching sidecar.
-static QString filteredAsset(const QJsonArray &assets, const QString &pattern, const QString &arch)
+struct AssetSelection {
+    QString url;
+    bool ambiguous = false;
+};
+
+static AssetSelection filteredAsset(const QJsonArray &assets, const QString &pattern, const QString &arch)
 {
     const QRegularExpression glob(QRegularExpression::wildcardToRegularExpression(pattern));
     if (!pattern.isEmpty() && !glob.isValid())
@@ -101,15 +106,15 @@ static QString filteredAsset(const QJsonArray &assets, const QString &pattern, c
         const bool sidecar = name.endsWith(QLatin1String(".zsync"), Qt::CaseInsensitive);
         if (sidecar)
             name.chop(6);
-        if (name.isEmpty() || (!sidecar && !name.endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive)))
+        if (!name.endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive))
             continue;
         if (!build.isEmpty() && build != name)
-            return {};
+            return {{}, true};
         build = name;
         if (selected.isEmpty() || sidecar)
             selected = url;
     }
-    return selected;
+    return {selected};
 }
 
 void ReleaseChecker::checkReleases(const QUrl &url, bool github)
@@ -165,15 +170,18 @@ void ReleaseChecker::checkReleases(const QUrl &url, bool github)
         const QString pattern = github ? m_parts.value(4) : QString();
         const QJsonArray assets = release.value(QLatin1String("assets")).toArray();
         if (m_source.filtersReleases()) {
-            const QString selected = filteredAsset(assets, m_source.assetPattern, QSysInfo::currentCpuArchitecture());
-            if (selected.isEmpty()) {
-                m_error = m_source.assetPattern.isEmpty()
-                    ? i18n("No AppImage for this computer in release %1", tag)
-                    : i18n("No matching asset for %1 in release %2 on this computer", m_source.assetPattern, tag);
+            const auto selected = filteredAsset(assets, m_source.assetPattern, QSysInfo::currentCpuArchitecture());
+            if (selected.url.isEmpty()) {
+                if (selected.ambiguous)
+                    m_error = i18n("Multiple AppImages match release %1. Narrow the asset filename or glob.", tag);
+                else
+                    m_error = m_source.assetPattern.isEmpty()
+                        ? i18n("No AppImage for this computer in release %1", tag)
+                        : i18n("No matching asset for %1 in release %2 on this computer", m_source.assetPattern, tag);
                 Q_EMIT checkFinished(Result::Failed, {}, {});
                 return;
             }
-            finishWithTag(tag, selected);
+            finishWithTag(tag, selected.url);
             return;
         }
         QString url = pickAsset(assets, pattern, m_fileName, QSysInfo::currentCpuArchitecture());
@@ -398,7 +406,8 @@ static QString nameKey(QString name)
     return kept.join(QLatin1Char('-'));
 }
 
-QString ReleaseChecker::matchInstalledTag(const QString &path, const QByteArray &json, const UpdateSource &source)
+QString ReleaseChecker::matchInstalledTag(const QString &path, const QByteArray &json, const UpdateSource &source,
+                                          std::stop_token stop)
 {
     if (source.type != UpdateSourceType::GitHub || source.releaseOnly)
         return {};
@@ -430,8 +439,17 @@ QString ReleaseChecker::matchInstalledTag(const QString &path, const QByteArray 
     }
     // Avoid reading a potentially large file if no asset could possibly match.
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    if (tags.isEmpty() || !hash.addData(&file))
+    if (tags.isEmpty())
         return {};
+    QByteArray buffer(1024 * 1024, Qt::Uninitialized);
+    while (!file.atEnd()) {
+        if (stop.stop_requested())
+            return {};
+        const auto count = file.read(buffer.data(), buffer.size());
+        if (count <= 0)
+            return {};
+        hash.addData(QByteArrayView(buffer.constData(), count));
+    }
     const auto matches = tags.value(QString::fromLatin1(hash.result().toHex()));
     return matches.size() == 1 ? *matches.cbegin() : QString();
 }

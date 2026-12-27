@@ -180,11 +180,11 @@ UpdateDaemon::UpdateDaemon(QObject *parent)
     m_readTimer->setInterval(kReadSettle);
     connect(m_readTimer, &QTimer::timeout, this, [this]() {
         const QSet<QString> paths = std::exchange(m_pendingReads, {});
-        reconcileUpdateSources(paths);
+        QSet<QString> present;
         bool removed = false;
         for (const QString &path : paths) {
             if (QFileInfo::exists(path)) {
-                readItem(path); // async; applyMetadata picks the stored result for its version
+                present.insert(path);
             } else {
                 m_model->remove(path);
                 m_recheck.remove(path);
@@ -193,6 +193,7 @@ UpdateDaemon::UpdateDaemon(QObject *parent)
                 removed = true;
             }
         }
+        readItems(present);
         if (removed)
             Q_EMIT UpdatesChanged();
     });
@@ -356,9 +357,22 @@ void UpdateDaemon::scanFolder()
         if (!present.contains(item.path))
             m_model->remove(item.path);
     }
-    reconcileUpdateSources(present);
-    for (const QString &path : std::as_const(present))
-        readItem(path);
+    readItems(present);
+}
+
+void UpdateDaemon::readItems(const QSet<QString> &paths)
+{
+    if (paths.isEmpty())
+        return;
+    auto *watcher = new QFutureWatcher<QSet<QString>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, paths, dir = m_watchedDir]() {
+        watcher->deleteLater();
+        if (dir == m_watchedDir) {
+            for (const QString &path : paths)
+                readItem(path);
+        }
+    });
+    watcher->setFuture(QtConcurrent::run(&m_readerPool, reconcileUpdateSources, paths));
 }
 
 void UpdateDaemon::readItem(const QString &path)
@@ -580,7 +594,7 @@ void UpdateDaemon::notifyNewUpdates()
     }
     auto *n = new KNotification(QStringLiteral("updateAvailable"), KNotification::CloseOnTimeout, this);
     n->setTitle(i18np("1 update available", "%1 updates available", m_model->updateCount()));
-    n->setText(lines.join(QLatin1Char('\n')));
+    n->setText(lines.join(QLatin1Char('\n')).toHtmlEscaped());
     n->setIconName(QStringLiteral("appimagemanager"));
     auto *updateAction = n->addAction(i18n("Update All"));
     connect(updateAction, &KNotificationAction::activated, this, &UpdateDaemon::updateAll);
@@ -619,9 +633,18 @@ void UpdateDaemon::onDownloadFinished(const QString &path, bool success, bool su
     if (success) {
         // As in the dashboard: remember the installed release so version-less AppImages stop
         // showing it.
-        if (isReleaseUpdateInfo(effectiveUpdateInfo(item->updateInfo, loadUpdateSource(path))))
+        auto updated = *item;
+        if (isReleaseUpdateInfo(effectiveUpdateInfo(updated.updateInfo, loadUpdateSource(path)))) {
             saveInstalledTag(path, newVersion);
-        m_model->setState(path, TrayModel::UpToDate);
+            updated.version = normalizeVersion(newVersion);
+        }
+        // Persist the new pair together before the asynchronous metadata read.
+        updated.context = updateContext(path, loadUpdateSource(path));
+        updated.state = TrayModel::UpToDate;
+        updated.url.clear();
+        updated.newVersion.clear();
+        updated.progress = 0;
+        m_model->upsert(updated);
         m_updatedNames.append(name);
         readItem(path); // new version, icon
     } else if (superseded) {

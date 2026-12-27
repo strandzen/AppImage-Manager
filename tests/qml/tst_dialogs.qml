@@ -34,6 +34,8 @@ TestCase {
 
     // Stand in for the dashboard context properties while exercising the dialog.
     property QtObject listModel: QtObject {
+        property int cancelled: 0
+        function cancelTagMatch(id) { cancelled = id }
         signal installedTagReady(int requestId, string tag, string error)
         function describeUpdateSourceInput(input, type) {
             return { valid: !!input, type: input ? "github" : "", label: input }
@@ -43,12 +45,32 @@ TestCase {
         property var saved: ({})
         function updateSource(row) {
             return { input: "owner/repo", type: "github", canSetTag: true, fileIdentity: "test",
-                     tagPrefix: "daily-", assetPattern: "Tool*.AppImage", prerelease: true }
+                     installedTag: "daily-1", tagPrefix: "daily-", assetPattern: "Tool*.AppImage", prerelease: true }
         }
         function setUpdateSource(row, value, type, prerelease, options) {
             saved = options
             return true
         }
+    }
+
+    function test_updateSourceDialog_undoPrefix() {
+        const dlg = createTemporaryObject(updateSourceComp, root)
+        dlg.openFor(0, "Tool")
+        tryCompare(dlg, "opened", true)
+        const prefix = findChild(dlg.contentItem, "tagPrefix")
+        const tag = findChild(dlg.contentItem, "installedTag")
+        compare(tag.text, "daily-1")
+        dlg.matchRequest = 42
+        prefix.forceActiveFocus()
+        prefix.cursorPosition = prefix.length
+        keyClick(Qt.Key_X)
+        compare(tag.text, "")
+        compare(listModel.cancelled, 42)
+        keyClick(Qt.Key_Backspace)
+        compare(tag.text, "daily-1")
+        dlg.save()
+        verify(!("installedTag" in proxyModel.saved))
+        tryCompare(dlg, "opened", false)
     }
 
     function test_updateSourceDialog_changedEligibility() {

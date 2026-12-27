@@ -4,6 +4,7 @@
 
 #include "../core/appimageinfo.h"
 #include "corpsemodel.h"
+#include "appimagemanager_qml_export.h"
 
 #include <KJob>
 #include <QObject>
@@ -14,7 +15,7 @@ class AppImageIconProvider;
 
 // Owns all state and async operations for a single open AppImage.
 // One instance per AppImageWindow; also used by DashboardWindow for uninstall/storage operations.
-class AppImageBackend : public QObject
+class APPIMAGEMANAGER_EXPORT AppImageBackend : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
@@ -138,6 +139,7 @@ private:
     bool m_isRemovingItems  = false;
 
     QString      m_existingPath;
+    QString      m_existingIdentity;
     AppImageInfo m_existingInfo;
     int          m_existingState    = NotInstalled;
     bool         m_existingSameFile = false;

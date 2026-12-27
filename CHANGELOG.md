@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Choose a GitHub release channel and an exact AppImage filename or glob in Update Source.
+- Follow GitHub releases without downloading updates for apps distributed separately.
+- Identify imported AppImages by release tag, with optional local digest matching and rollback tracking.
+
 ## 2.3.2 - 2026-11-29
 
 ### Fixed

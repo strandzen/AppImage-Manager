@@ -989,6 +989,7 @@ Kirigami.Page {
                             readonly property bool isKey: index % 2 === 0
                             Layout.alignment: Qt.AlignTop | (isKey ? Qt.AlignRight : Qt.AlignLeft)
                             Layout.fillWidth: !isKey
+                            textFormat: Text.PlainText
                             text: isKey ? row[0] : row[1]
                             color: isKey ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.textColor
                             wrapMode: isKey ? Text.NoWrap : Text.Wrap

@@ -12,11 +12,13 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include "../src/core/checkresults.h"
+#include "../src/core/previousversion.h"
 
 #include <KConfigGroup>
 #include <KSharedConfig>
 #include <QStandardPaths>
 
+#include <future>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QSignalSpy>
@@ -194,10 +196,56 @@ private Q_SLOTS:
         saveUpdateSource(dir.filePath(from), source);
         markReleaseSeen(from, page);
         QVERIFY(QFile::rename(dir.filePath(from), dir.filePath(to)));
-        QVERIFY(reconcileUpdateSource(dir.filePath(to)));
+        const auto reconcile = [path = dir.filePath(to)]() { return reconcileUpdateSource(path); };
+        auto dashboard = std::async(std::launch::async, reconcile);
+        auto daemon = std::async(std::launch::async, reconcile);
+        QVERIFY(dashboard.get() != daemon.get()); // exactly one client moves the history
         QVERIFY(!markReleaseSeen(to, page));
         QVERIFY(markReleaseSeen(to, releasePage(source, QStringLiteral("v3"))));
         saveUpdateSource(dir.filePath(to), {});
+    }
+
+    void successfulImportedUpdate()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QTemporaryDir dir;
+        const QString key = QStringLiteral("TraySuccess.AppImage");
+        const QString path = dir.filePath(key);
+        QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+        QFile binary(dir.filePath(QStringLiteral("Download.AppImage")));
+        QVERIFY(binary.open(QIODevice::WriteOnly));
+        binary.write(QByteArray::fromHex("7f454c4602010100414902"));
+        binary.close();
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("daily-");
+        saveUpdateSource(path, source);
+        saveInstalledTag(path, QStringLiteral("daily-1"));
+        UpdateDaemon daemon;
+        auto *model = daemon.findChild<TrayModel *>();
+        auto *manager = daemon.findChild<AppImageUpdateManager *>();
+        QVERIFY(model && manager);
+        auto row = item(path, QStringLiteral("Before reread"), QStringLiteral("daily-1"));
+        row.state = TrayModel::UpdateAvailable;
+        row.newVersion = QStringLiteral("daily-2");
+        row.metadataVersion = QStringLiteral("Unknown");
+        row.url = QUrl::fromLocalFile(binary.fileName()).toString();
+        row.context = updateContext(path, loadUpdateSource(path));
+        model->upsert(row);
+        QSignalSpy done(manager, &AppImageUpdateManager::downloadFinished);
+        daemon.updateAll();
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(done.first().at(1).toBool());
+        QTRY_VERIFY(model->item(path)->name != row.name);
+        const auto saved = loadCheckResults().value(key);
+        QCOMPARE(saved.versionAtCheck, row.newVersion);
+        QCOMPARE(saved.context, updateContext(path, loadUpdateSource(path)));
+        QCOMPARE(model->item(path)->state, TrayModel::UpToDate);
+        QCOMPARE(model->item(path)->version, row.newVersion);
+        QVERIFY(restorePrevious(path, row.newVersion));
+        QCOMPARE(loadUpdateSource(path).installedTag, row.version);
+        forgetPrevious(path);
+        saveUpdateSource(path, {});
+        saveCheckResult(key, {});
     }
 
     void trayTracksManualTag()

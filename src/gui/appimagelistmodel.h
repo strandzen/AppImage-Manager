@@ -11,6 +11,8 @@
 #include <QAbstractListModel>
 #include <QDateTime>
 #include <QHash>
+#include <QSet>
+#include <stop_token>
 #include <QThreadPool>
 #include <QtQml/qqmlregistration.h>
 
@@ -101,11 +103,14 @@ private:
         bool isUpdating      = false;
         int  updateProgress  = 0;
         bool metadataLoaded  = false;
+        quint64 readId = 0;
         bool hasDesktopLink  = false;
     };
 
 public:
-    explicit AppImageListModel(AppImageIconProvider *iconProvider, QObject *parent = nullptr);
+    // A supplied network manager must outlive the model.
+    explicit AppImageListModel(AppImageIconProvider *iconProvider, QObject *parent = nullptr,
+                               QNetworkAccessManager *network = nullptr);
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
@@ -167,6 +172,7 @@ public:
     Q_INVOKABLE QVariantMap describeUpdateSourceInput(const QString &input, const QString &type) const;
     // Suggest an installed GitHub tag without saving anything. The request id lets
     // the dialog ignore late replies if the source or selection changes.
+    Q_INVOKABLE void cancelTagMatch(int request);
     Q_INVOKABLE int findInstalledTag(const QString &path, const QString &input, bool prerelease,
                                     const QString &prefix, const QString &pattern);
     // Launch environment (see core/launchenvironment.h) as "KEY=value" lines.
@@ -215,6 +221,9 @@ Q_SIGNALS:
 
 private:
     int m_tagRequest = 0;
+    std::stop_source m_tagStop;
+    void queueMetadata(const QSet<QString> &paths);
+    void finishLoad();
     void loadMetadataForRow(int row);
     void applyMetadata(int row, const AppImageInfo &info);
     int  findRowByPath(const QString &path) const;
@@ -242,6 +251,7 @@ private:
     static QString addedGroup(const QDateTime &added);
 
     AppImageIconProvider  *m_iconProvider;
+    quint64 m_notesRequest = 0;
     QNetworkAccessManager *m_network;
     AppImageUpdateManager *m_updateManager;
     DownloadWatcher       *m_downloadWatcher;
@@ -250,6 +260,8 @@ private:
     int                    m_updateCount   = 0;
     int                    m_pendingLoads  = 0;
     int                    m_generation   = 0;
+    QSet<QString>          m_queuedMetadata;
+    quint64                m_nextRead = 0;
     QHash<QString, CheckResult> m_results; // shared check results by file name
     QDateTime              m_lastCheck;
     int                    m_upToDateCount   = 0;

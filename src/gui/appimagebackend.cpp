@@ -57,7 +57,9 @@ void AppImageBackend::startMetadataLoad()
         onMetadataReady(watcher->result());
         watcher->deleteLater();
     });
-    watcher->setFuture(QtConcurrent::run([path = m_appImagePath]() {
+    watcher->setFuture(QtConcurrent::run([path = m_appImagePath, installed = m_isInstalled]() {
+        if (installed)
+            reconcileUpdateSource(path);
         return AppImageReader(path).read();
     }));
 }
@@ -93,6 +95,7 @@ namespace {
 struct InstalledCopy {
     QString path;
     AppImageInfo info;
+    QString identity = {};
 };
 }
 
@@ -131,6 +134,9 @@ void AppImageBackend::findInstalledCopy()
         const InstalledCopy copy = watcher->result();
         if (copy.path.isEmpty())
             return;
+        if (copy.identity.isEmpty() || copy.identity != fileIdentity(copy.path))
+            return;
+        m_existingIdentity = copy.identity;
         m_existingPath = copy.path;
         m_existingInfo = copy.info;
         m_existingInfo.version = trackedVersion(copy.info.version, loadUpdateSource(copy.path));
@@ -152,7 +158,12 @@ void AppImageBackend::findInstalledCopy()
     });
     watcher->setFuture(QtConcurrent::run([dir = AppSettings::instance()->applicationsPath(),
                                           path = m_appImagePath, info = m_info]() {
-        return installedCopy(dir, path, info);
+        auto copy = installedCopy(dir, path, info);
+        if (!copy.path.isEmpty()) {
+            copy.identity = fileIdentity(copy.path);
+            reconcileUpdateSource(copy.path);
+        }
+        return copy;
     }));
 }
 
@@ -203,6 +214,10 @@ void AppImageBackend::beginInstall(bool replace)
 
 void AppImageBackend::doInstall()
 {
+    if (m_replace && m_existingIdentity != fileIdentity(m_existingPath)) {
+        Q_EMIT errorOccurred(i18n("The installed copy changed. Reopen this file before replacing it."));
+        return;
+    }
     if (m_replace && m_existingSameFile) {
         // The installed copy has this name: it goes to the Trash (with its menu entry) first.
         m_oldHadLink = AppImageManager::isDesktopLinkEnabled(m_existingPath, m_existingInfo);
@@ -261,10 +276,11 @@ void AppImageBackend::findCorpses()
         Q_EMIT busyChanged();
     });
     watcher->setFuture(QtConcurrent::run([info = m_info, folder = configFolderPath(m_appImagePath),
-                                          previous = previousFilePath(m_appImagePath)]() {
+                                          path = m_appImagePath]() {
         QList<AppImageManager::CorpseEntry> corpses = AppImageManager::findCorpses(info);
         // The copy its last update replaced.
-        if (QFileInfo::exists(previous))
+        const auto previous = previousFilePath(path);
+        if (hasPrevious(path))
             corpses.prepend({ previous, QFileInfo(previous).size(), AppImageManager::CorpseConfidence::High });
         // Its settings folder in Applications, when it has one.
         if (!folder.isEmpty() && QFileInfo::exists(folder))

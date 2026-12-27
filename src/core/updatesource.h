@@ -40,7 +40,7 @@ APPIMAGEMANAGER_EXPORT UpdateSource loadUpdateSource(const QString &filePath);
 // Carry settings across a rename of the same file and retire stale tags.
 // Returns true when a cached check for this filename needs to be dropped.
 APPIMAGEMANAGER_EXPORT bool reconcileUpdateSource(const QString &filePath);
-// One index of missing siblings per folder scan. Returns filenames whose results were retired.
+// Blocking, call from a worker. One index of missing siblings per folder scan. Returns filenames whose results were retired.
 QSet<QString> reconcileUpdateSources(const QSet<QString> &paths);
 // Explicit replacement carries the source, never the old installed tag.
 APPIMAGEMANAGER_EXPORT void replaceUpdateSource(const QString &oldPath, const QString &newPath);

@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #pragma once
 
+#include <stop_token>
+
 #include <QJsonArray>
 #include "updatesource.h"
 #include <QObject>
@@ -54,7 +56,8 @@ public:
                              const QString &localFileName, const QString &cpuArch);
     // Blocking. Called on a worker only when the user asks to identify a local file.
     // Empty unless GitHub publishes a matching SHA-256 for exactly one release tag.
-    static QString matchInstalledTag(const QString &path, const QByteArray &json, const UpdateSource &source);
+    static QString matchInstalledTag(const QString &path, const QByteArray &json, const UpdateSource &source,
+                                     std::stop_token stop = {});
 
     // Whether an asset name fits the given CPU architecture (QSysInfo::currentCpuArchitecture()).
     static bool matchesArchitecture(const QString &assetName, const QString &cpuArch);

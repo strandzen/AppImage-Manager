@@ -8,7 +8,7 @@
 // Undo for updates: an update keeps the file it replaced as
 // <folder of the AppImage>/.previous/<file name> (one per AppImage, replaced by the next
 // update). Its version and installed release tag are in appimagemanagerrc
-// [Previous][<file name>] (Version, Tag).
+// [Previous][<file name>] (Version, Tag, FileIdentity, OwnerIdentity). A detached backup cannot be restored.
 
 // <folder>/.previous/<file name>, whether or not it exists.
 APPIMAGEMANAGER_EXPORT QString previousFilePath(const QString &filePath);

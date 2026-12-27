@@ -34,12 +34,13 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <QThread>
+#include <QTimer>
 #include <QtConcurrent/QtConcurrent>
 
-AppImageListModel::AppImageListModel(AppImageIconProvider *iconProvider, QObject *parent)
+AppImageListModel::AppImageListModel(AppImageIconProvider *iconProvider, QObject *parent, QNetworkAccessManager *network)
     : QAbstractListModel(parent)
     , m_iconProvider(iconProvider)
-    , m_network(new QNetworkAccessManager(this))
+    , m_network(network ? network : new QNetworkAccessManager(this))
     , m_updateManager(new AppImageUpdateManager(m_network, this))
     , m_downloadWatcher(new DownloadWatcher(this))
 {
@@ -187,7 +188,8 @@ AppImageListModel::AppImageListModel(AppImageIconProvider *iconProvider, QObject
                     item.updateState     = int(UpdateState::UpToDate);
                     item.updateReason.clear();
                     item.updateProgress  = 0;
-                    const CheckResult result{ UpdateState::UpToDate, {}, {}, installed, {} };
+                    const CheckResult result{ UpdateState::UpToDate, {}, {}, installed, {},
+                                              updateContext(filePath, loadUpdateSource(filePath)) };
                     m_results.insert(item.info.originalName, result);
                     saveCheckResult(item.info.originalName, result);
                     notifyDaemon();
@@ -594,14 +596,7 @@ void AppImageListModel::refresh()
     for (const QFileInfo &fi : files)
         diskPaths.insert(fi.absoluteFilePath());
 
-    for (const QString &name : reconcileUpdateSources(diskPaths))
-        m_results.remove(name);
-
-    // Count stale in-flight futures (generation bump invalidated them).
-    // Each stale future still arrives and decrements m_pendingLoads once.
-    int staleFutures = 0;
-    for (const Item &item : std::as_const(m_items))
-        if (!item.metadataLoaded) ++staleFutures;
+    m_queuedMetadata.clear();
 
     // Remove items no longer on disk (backwards to keep indices stable)
     for (int i = m_items.size() - 1; i >= 0; --i) {
@@ -616,13 +611,6 @@ void AppImageListModel::refresh()
     trackedPaths.reserve(m_items.size());
     for (const Item &item : std::as_const(m_items))
         trackedPaths.insert(item.filePath);
-
-    // Count re-triggers before dispatching — loadMetadataForRow may hit the
-    // cache synchronously and decrement m_pendingLoads immediately, so the
-    // assignment must happen first to avoid a stale non-zero count.
-    int reTriggers = 0;
-    for (const Item &item : std::as_const(m_items))
-        if (!item.metadataLoaded) ++reTriggers;
 
     // Insert newly discovered files
     QList<QFileInfo> toAdd;
@@ -650,24 +638,56 @@ void AppImageListModel::refresh()
 
     rebuildPathIndex();
 
-    // Set m_pendingLoads before dispatching work. Synchronous cache hits in
-    // loadMetadataForRow decrement immediately; assigning afterwards would
-    // overwrite their decrements and leave a stuck non-zero count.
-    // staleFutures — old-gen futures still in flight; each calls finalize() once
-    // reTriggers   — new futures for existing unloaded items (+ 1 stale each = staleFutures)
-    // toAdd.size() — new futures for freshly inserted items
-    m_pendingLoads = staleFutures + reTriggers + static_cast<int>(toAdd.size());
+    queueMetadata(diskPaths);
+}
 
-    if (m_pendingLoads > 0) {
-        if (!m_scanning) { m_scanning = true; Q_EMIT scanningChanged(); }
-    } else {
-        if (m_scanning)  { m_scanning = false; Q_EMIT scanningChanged(); }
+// Coalesce watcher events before indexing missing siblings. One pending
+// load keeps scanning true even if every metadata lookup hits the cache.
+void AppImageListModel::queueMetadata(const QSet<QString> &paths)
+{
+    if (paths.isEmpty())
+        return;
+    const bool scheduled = !m_queuedMetadata.isEmpty();
+    m_queuedMetadata.unite(paths);
+    if (scheduled)
+        return;
+    ++m_pendingLoads;
+    if (!m_scanning) {
+        m_scanning = true;
+        Q_EMIT scanningChanged();
     }
+    QTimer::singleShot(0, this, [this, generation = m_generation]() {
+        if (generation != m_generation) {
+            finishLoad();
+            return;
+        }
+        const auto batch = std::exchange(m_queuedMetadata, {});
+        auto *watcher = new QFutureWatcher<QSet<QString>>(this);
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, batch, generation]() {
+            watcher->deleteLater();
+            if (generation == m_generation) {
+                const auto changed = watcher->result();
+                for (const QString &name : changed)
+                    m_results.remove(name);
+                for (const QString &path : batch) {
+                    const int row = findRowByPath(path);
+                    if (row >= 0 && (!m_items.at(row).metadataLoaded || changed.contains(QFileInfo(path).fileName()))) {
+                        ++m_pendingLoads;
+                        loadMetadataForRow(row);
+                    }
+                }
+            }
+            finishLoad();
+        });
+        watcher->setFuture(QtConcurrent::run(&m_readerPool, reconcileUpdateSources, batch));
+    });
+}
 
-    // Dispatch after m_pendingLoads is live so synchronous decrements are safe.
-    for (int i = 0; i < m_items.size(); ++i) {
-        if (!m_items.at(i).metadataLoaded)
-            loadMetadataForRow(i);
+void AppImageListModel::finishLoad()
+{
+    if (--m_pendingLoads == 0 && m_scanning) {
+        m_scanning = false;
+        Q_EMIT scanningChanged();
     }
 }
 
@@ -677,6 +697,8 @@ void AppImageListModel::loadMetadataForRow(int row)
     m_items[row].signatureState = -1; // a changed file is checked again
     m_items[row].signatureKey.clear();
     const int gen = m_generation;
+    const auto readId = ++m_nextRead;
+    m_items[row].readId = readId;
 
     // Fast path: check the SQLite cache on the main thread before spawning a
     // worker. Cache reads are point lookups (PRIMARY KEY) and dominated by
@@ -686,34 +708,17 @@ void AppImageListModel::loadMetadataForRow(int row)
     const AppImageInfo cached = AppImageCache::instance().load(path, mtime);
     if (cached.isValid) {
         applyMetadata(row, cached);
-        --m_pendingLoads;
-        if (m_pendingLoads == 0 && m_scanning) {
-            m_scanning = false;
-            Q_EMIT scanningChanged();
-        }
+        finishLoad();
         return;
     }
 
     auto *watcher = new QFutureWatcher<AppImageInfo>(this);
-    connect(watcher, &QFutureWatcher<AppImageInfo>::finished, this, [this, watcher, path, gen]() {
+    connect(watcher, &QFutureWatcher<AppImageInfo>::finished, this, [this, watcher, path, gen, readId]() {
         watcher->deleteLater();
-
-        auto finalize = [this]() {
-            --m_pendingLoads;
-            if (m_pendingLoads == 0 && m_scanning) {
-                m_scanning = false;
-                Q_EMIT scanningChanged();
-            }
-        };
-
-        if (gen != m_generation) { finalize(); return; }
-
-        // Locate by path — index may have shifted due to smart-diff inserts/removes
         const int row = findRowByPath(path);
-        if (row < 0) { finalize(); return; }
-
-        applyMetadata(row, watcher->result());
-        finalize();
+        if (gen == m_generation && row >= 0 && m_items.at(row).readId == readId)
+            applyMetadata(row, watcher->result());
+        finishLoad();
     });
 
     watcher->setFuture(QtConcurrent::run(&m_readerPool, [path]() {
@@ -735,8 +740,6 @@ void AppImageListModel::onFileCreated(const QString &path)
     if (findRowByPath(path) >= 0)
         return;
 
-    if (reconcileUpdateSource(path))
-        m_results.remove(fi.fileName());
     const int row = m_items.size();
     beginInsertRows({}, row, row);
     Item item;
@@ -751,9 +754,7 @@ void AppImageListModel::onFileCreated(const QString &path)
     endInsertRows();
     m_pathIndex[path] = row;
 
-    ++m_pendingLoads;
-    if (!m_scanning) { m_scanning = true; Q_EMIT scanningChanged(); }
-    loadMetadataForRow(row);
+    queueMetadata({path});
 }
 
 void AppImageListModel::onFileDeleted(const QString &path)
@@ -777,14 +778,11 @@ void AppImageListModel::onFileDirty(const QString &path)
     const int row = findRowByPath(path);
     if (row < 0)
         return;
-    if (reconcileUpdateSource(path))
-        m_results.remove(QFileInfo(path).fileName());
+    m_items[row].readId = 0;
     m_items[row].metadataLoaded = false;
     Q_EMIT dataChanged(index(row, 0), index(row, 0));
 
-    ++m_pendingLoads;
-    if (!m_scanning) { m_scanning = true; Q_EMIT scanningChanged(); }
-    loadMetadataForRow(row);
+    queueMetadata({path});
 }
 
 void AppImageListModel::applyMetadata(int row, const AppImageInfo &info)
@@ -1060,6 +1058,12 @@ void AppImageListModel::checkSignature(int row)
     }));
 }
 
+void AppImageListModel::cancelTagMatch(int request)
+{
+    if (request == m_tagRequest)
+        m_tagStop.request_stop();
+}
+
 int AppImageListModel::findInstalledTag(const QString &path, const QString &input, bool prerelease,
                                          const QString &prefix, const QString &pattern)
 {
@@ -1069,15 +1073,18 @@ int AppImageListModel::findInstalledTag(const QString &path, const QString &inpu
     source.prerelease = prerelease;
     source.tagPrefix = prefix.trimmed();
     source.assetPattern = pattern.trimmed();
+    m_tagStop.request_stop();
+    m_tagStop = std::stop_source();
     const int id = ++m_tagRequest;
     const QString identity = fileIdentity(path);
     QNetworkRequest request(releaseListUrl(effectiveUpdateInfo({}, source), true));
+    request.setRawHeader("Accept", "application/vnd.github+json");
     request.setRawHeader("User-Agent", "AppImageManager");
     request.setTransferTimeout(20000);
     auto *reply = m_network->get(request);
     connect(reply, &QNetworkReply::finished, this, [this, reply, path, source, id, identity]() {
         reply->deleteLater();
-        if (id != m_tagRequest)
+        if (id != m_tagRequest || m_tagStop.stop_requested())
             return;
         if (reply->error() != QNetworkReply::NoError) {
             Q_EMIT installedTagReady(id, {}, ReleaseChecker::describeReplyError(reply, true));
@@ -1087,20 +1094,22 @@ int AppImageListModel::findInstalledTag(const QString &path, const QString &inpu
         connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, id, path, identity]() {
             watcher->deleteLater();
             const QString tag = watcher->result();
-            if (id != m_tagRequest)
+            if (id != m_tagRequest || m_tagStop.stop_requested())
                 return;
             if (tag.isEmpty() || identity.isEmpty() || identity != fileIdentity(path))
                 Q_EMIT installedTagReady(id, {}, i18n("No unique file match. Enter the installed tag manually."));
             else
                 Q_EMIT installedTagReady(id, tag, {});
         });
-        watcher->setFuture(QtConcurrent::run(&ReleaseChecker::matchInstalledTag, path, reply->readAll(), source));
+        watcher->setFuture(QtConcurrent::run(&ReleaseChecker::matchInstalledTag, path, reply->readAll(),
+                                             source, m_tagStop.get_token()));
     });
     return id;
 }
 
 void AppImageListModel::fetchReleaseNotes(int row)
 {
+    const auto requestId = ++m_notesRequest;
     if (row < 0 || row >= m_items.size()) return;
     const Item &item = m_items.at(row);
     const QString path = item.filePath;
@@ -1118,8 +1127,15 @@ void AppImageListModel::fetchReleaseNotes(int row)
     request.setTransferTimeout(20000);
     QNetworkReply *reply = m_network->get(request);
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, path, page, version = item.metadataVersion, source]() {
+            [this, reply, path, page, version = item.metadataVersion, source,
+             requestId, context = updateContext(path, source)]() {
         reply->deleteLater();
+        if (requestId != m_notesRequest)
+            return;
+        if (context.isEmpty() || context != updateContext(path, loadUpdateSource(path))) {
+            Q_EMIT releaseNotesReady(path, {}, {}, i18n("The update source or file changed. Reopen the release notes."));
+            return;
+        }
         if (reply->error() != QNetworkReply::NoError) {
             Q_EMIT releaseNotesReady(path, {}, page, ReleaseChecker::describeReplyError(reply, true));
             return;
@@ -1197,6 +1213,7 @@ bool AppImageListModel::setUpdateSource(int row, const QString &input, const QSt
     m_results.remove(item.info.originalName);
     saveCheckResult(item.info.originalName, {});
     applyStoredResult(item);
+    updateOlderCopies();
     Q_EMIT dataChanged(index(row, 0), index(row, 0),
                        {VersionRole, UpdateStateRole, UpdateReasonRole, UpdateAvailableRole, UpdateVersionRole, ListSectionRole});
     notifyDaemon();
@@ -1225,7 +1242,7 @@ void AppImageListModel::downloadUpdate(int row)
 {
     if (row < 0 || row >= m_items.size()) return;
     Item &item = m_items[row];
-    if (!hasUpdate(item) || item.updateUrl.isEmpty() || item.isUpdating || loadUpdateSource(item.filePath).releaseOnly)
+    if (!hasUpdate(item) || item.updateUrl.isEmpty() || item.isUpdating)
         return;
 
     item.isUpdating     = true;

@@ -10,6 +10,8 @@
 #include <KSharedConfig>
 
 #include <QDir>
+#include <QLockFile>
+#include <QStandardPaths>
 #include <QFile>
 #include <QFileInfo>
 #include <QCryptographicHash>
@@ -47,7 +49,11 @@ QString fileIdentity(const QString &filePath)
 
 bool hasUsableVersion(const QString &version)
 {
-    return !QVersionNumber::fromString(normalizeVersion(version)).isNull();
+    const QString value = normalizeVersion(version);
+    // A short commit ID can start with digits. Do not treat its leading
+    // decimal characters as an installed version and hide manual entry.
+    static const QRegularExpression hash(QStringLiteral("^(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{6,64}$"));
+    return !hash.match(value).hasMatch() && !QVersionNumber::fromString(value).isNull();
 }
 
 QString trackedVersion(const QString &version, const UpdateSource &source)
@@ -76,6 +82,13 @@ QSet<QString> reconcileUpdateSources(const QSet<QString> &paths)
     QSet<QString> changed;
     if (paths.isEmpty())
         return changed;
+    // The daemon and dashboard can observe the same rename. Serialize the
+    // snapshot and both config writes so the second reader sees the move.
+    const QString dirName = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    QDir().mkpath(dirName);
+    QLockFile lock(dirName + QStringLiteral("/appimagemanager-sources.lock"));
+    if (!lock.lock())
+        return changed;
     const auto config = KSharedConfig::openConfig(QStringLiteral("appimagemanagerrc"));
     config->reparseConfiguration();
     auto sources = config->group(QStringLiteral("UpdateSources"));
@@ -102,6 +115,8 @@ QSet<QString> reconcileUpdateSources(const QSet<QString> &paths)
         // A copy or a second name for a still-present file is a separate app.
         if (missing.count(id) == 1) {
             const QString from = missing.take(id);
+            if (QFileInfo::exists(dir.filePath(from)) || fileIdentity(path) != id)
+                continue;
             auto old = sources.group(from);
             group.deleteGroup();
             old.copyTo(&group);
@@ -114,6 +129,9 @@ QSet<QString> reconcileUpdateSources(const QSet<QString> &paths)
                 destination.deleteGroup();
                 previous.group(from).copyTo(&destination);
                 previous.group(from).deleteGroup();
+            } else if (QFileInfo::exists(previousFilePath(path))) {
+                // Includes legacy backups without an owner identity.
+                config->group(QStringLiteral("Previous")).group(name).writeEntry("Detached", true);
             }
             changed.insert(name);
         } else if (group.exists()) {
@@ -122,7 +140,10 @@ QSet<QString> reconcileUpdateSources(const QSet<QString> &paths)
                 saveCheckResult(name, {});
                 changed.insert(name);
             }
-            group.writeEntry("FileIdentity", id);
+            if (group.hasKey("Type") || group.hasKey("Repo") || group.hasKey("InstalledTag"))
+                group.writeEntry("FileIdentity", id);
+            else
+                group.deleteEntry("FileIdentity");
         }
     }
     config->sync();
@@ -141,6 +162,8 @@ void replaceUpdateSource(const QString &oldPath, const QString &newPath)
     if (oldName != newName) {
         saveUpdateSource(newPath, loadUpdateSource(oldPath));
         auto old = sourceGroup(oldPath);
+        if (QFileInfo::exists(previousFilePath(newPath)))
+            old.config()->group(QStringLiteral("Previous")).group(newName).writeEntry("Detached", true);
         old.deleteGroup(); // includes tag-only entries for embedded repositories
         moveSettings(oldName, newName, old.config());
         old.sync();
@@ -428,7 +451,8 @@ QString updateSourceWebUrl(const QString &updateInfo)
 
 QString releasePage(const UpdateSource &source, const QString &tag)
 {
-    if (!source.releaseOnly || source.value.isEmpty() || tag.isEmpty() || parseGitHubRepo(source.value) != source.value)
+    if (source.type != UpdateSourceType::GitHub || !source.releaseOnly || tag.isEmpty()
+        || source.value.isEmpty() || parseGitHubRepo(source.value) != source.value)
         return {};
     return QStringLiteral("https://github.com/%1/releases/tag/%2")
         .arg(source.value, QString::fromLatin1(QUrl::toPercentEncoding(tag)));

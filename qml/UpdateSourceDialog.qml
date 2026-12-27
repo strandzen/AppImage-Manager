@@ -21,6 +21,8 @@ Kirigami.Dialog {
     property string fileIdentity: ""
     property int    matchRequest: 0
     property string matchMessage: ""
+    property string originalTag: ""
+    property string originalSource: ""
     property bool   tagEdited: false
     property bool   suggestedTag: false
     property string forcedType: ""     // "" = detect
@@ -89,10 +91,12 @@ Kirigami.Dialog {
         canSetTag = src.canSetTag ?? false
         filePath = src.filePath ?? ""
         fileIdentity = src.fileIdentity ?? ""
-        tagField.text = isRepository ? (src.installedTag ?? "") : ""
+        originalTag = isRepository ? (src.installedTag ?? "") : ""
+        originalSource = sourceKey()
+        tagField.text = originalTag
         tagEdited = false
         suggestedTag = false
-        matchRequest = 0
+        cancelMatch()
         matchMessage = ""
         errorMessage.visible = false
         open()
@@ -118,16 +122,27 @@ Kirigami.Dialog {
         close()
     }
 
+    function sourceKey() {
+        return JSON.stringify([repoField.text.trim(), forcedType, prefixField.text.trim(), assetField.text.trim()])
+    }
+
+    function cancelMatch() {
+        if (matchRequest)
+            listModel.cancelTagMatch(matchRequest)
+        matchRequest = 0
+    }
+
     function clearTag() {
-        tagField.text = ""
+        // Undoing a filter edit must show the value Save will keep.
+        tagField.text = sourceKey() === originalSource ? originalTag : ""
         tagEdited = false
         suggestedTag = false
-        matchRequest = 0
+        cancelMatch()
         matchMessage = ""
     }
 
     function eligibilityChanged() {
-        matchRequest = 0
+        cancelMatch()
         matchMessage = ""
         if (suggestedTag)
             clearTag()
@@ -150,7 +165,7 @@ Kirigami.Dialog {
     }
 
     onClosed: {
-        matchRequest = 0
+        cancelMatch()
         proxyRow = -1
         appName = ""
         embedded = ""
@@ -257,6 +272,7 @@ Kirigami.Dialog {
                 Controls.Label { text: i18n("Tag prefix (optional)") }
                 Controls.TextField {
                     id: prefixField
+                    objectName: "tagPrefix"
                     onTextEdited: dialog.clearTag()
                     Layout.fillWidth: true
                     placeholderText: i18n("All tags")
@@ -285,13 +301,14 @@ Kirigami.Dialog {
                 RowLayout {
                     Controls.TextField {
                         id: tagField
+                        objectName: "installedTag"
                         Layout.fillWidth: true
                         placeholderText: i18n("For example, v1.2.0")
                         onTextEdited: {
                             errorMessage.visible = false
                             dialog.tagEdited = true
                             dialog.suggestedTag = false
-                            dialog.matchRequest = 0
+                            dialog.cancelMatch()
                             dialog.matchMessage = ""
                         }
                     }

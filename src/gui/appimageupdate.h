@@ -71,7 +71,7 @@ Q_SIGNALS:
 
 private:
     void checkZsyncItem(const CheckItem &item, quint64 batch);
-    void finishOneCheck(bool foundUpdate, bool networkFailed = false);
+    void finishOneCheck(bool networkFailed = false);
     void startFullHttpDownload(const QString &filePath,
                                const QString &zsyncUrl,
                                const QString &displayName,
@@ -88,6 +88,7 @@ private:
                                  const QString &appIconId);
 
     void checkNextItem();
+    bool downloadCurrent(const QString &filePath) const;
     void downloadFailed(const QString &filePath);
 
     struct InstalledFile {
@@ -99,7 +100,7 @@ private:
 
     QNetworkAccessManager *m_nam;
     int m_pendingChecks    = 0;
-    int m_updatesFound     = 0;
+    QHash<QString, QString> m_offers; // path -> context at check time
     int m_networkFailures  = 0;
     int m_checkTotal       = 0;
     QTimer m_timeoutTimer;

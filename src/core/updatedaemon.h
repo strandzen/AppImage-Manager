@@ -87,6 +87,7 @@ private:
 
     void watchFolder();
     void scanFolder();
+    void readItems(const QSet<QString> &paths);
     void readItem(const QString &path);
     void applyMetadata(const QString &path, const AppImageInfo &info);
     void runCheck(const QStringList &paths, bool scheduled);

@@ -62,25 +62,45 @@ QString cleanReleaseBody(const QString &markdown)
     return text.trimmed();
 }
 
+// A channel may wrap a dotted version (desktop-v1.2). A lone build
+// number after a prefix (nightly-123) is an opaque publication ID.
+static QString releaseVersion(const QString &tag, const QString &prefix)
+{
+    if (prefix.isEmpty() || hasUsableVersion(tag) || !tag.startsWith(prefix))
+        return normalizeVersion(tag);
+    const QString suffix = normalizeVersion(tag.mid(prefix.size()));
+    return QVersionNumber::fromString(suffix).segmentCount() >= 2 ? suffix : tag;
+}
+
 bool isNewerRelease(const QString &tag, const QString &metadata, const UpdateSource &source)
 {
-    const QString remote = normalizeVersion(tag);
-    const QString local = normalizeVersion(metadata);
-    const QString installed = normalizeVersion(source.installedTag);
-    if (!source.tagPrefix.isEmpty()) {
-        // Publication order distinguishes opaque builds, including same-day builds.
-        if (!hasUsableVersion(tag))
-            return tag != (source.installedTag.isEmpty() ? metadata : source.installedTag);
-        if (hasUsableVersion(metadata))
-            return isNewerVersion(remote, local);
-    }
-    if (!installed.isEmpty() && installed == remote)
+    // The publisher's embedded version may lag the release we just installed.
+    if (!source.installedTag.isEmpty() && normalizeVersion(source.installedTag) == normalizeVersion(tag))
         return false;
-    if (hasUsableVersion(metadata))
-        return isNewerVersion(remote, local);
-    // Preserve full tag distinctions (rc1, rc2, final) within a numeric version.
-    return !hasUsableVersion(tag) || !hasUsableVersion(source.installedTag)
-        || !isNewerVersion(installed, remote);
+    const QString remote = releaseVersion(tag, source.tagPrefix);
+    if (!source.tagPrefix.isEmpty() && !hasUsableVersion(remote))
+        return tag != (source.installedTag.isEmpty() ? metadata : source.installedTag);
+
+    const bool versioned = hasUsableVersion(metadata);
+    const QString local = versioned ? normalizeVersion(metadata)
+                                    : releaseVersion(source.installedTag, source.tagPrefix);
+    if (!hasUsableVersion(local))
+        return true;
+    const int order = QVersionNumber::compare(QVersionNumber::fromString(remote), QVersionNumber::fromString(local));
+    if (order != 0)
+        return order > 0 || (!versioned && !hasUsableVersion(remote));
+
+    if (versioned && !source.filtersReleases())
+        return false;
+
+    // A final release supersedes its release candidates, never the reverse.
+    static const QRegularExpression candidate(QStringLiteral(R"(^\d+(?:\.\d+)*-rc[.-]?(\d+)$)"),
+                                                QRegularExpression::CaseInsensitiveOption);
+    const auto next = candidate.match(remote);
+    const auto current = candidate.match(local);
+    if (next.hasMatch() || current.hasMatch())
+        return !next.hasMatch() || (current.hasMatch() && next.captured(1).toInt() > current.captured(1).toInt());
+    return !versioned && remote != local;
 }
 
 QList<ReleaseNote> pickReleaseNotes(const QByteArray &json, const QString &installedVersion,
@@ -99,8 +119,8 @@ QList<ReleaseNote> pickReleaseNotes(const QByteArray &json, const QString &insta
     }
     QList<ReleaseNote> newer;
     for (const ReleaseNote &note : std::as_const(all)) {
-        if ((!hasUsableVersion(installedVersion) || (!source.tagPrefix.isEmpty() && !hasUsableVersion(note.tag)))
-            && source.installedTag.isEmpty())
+        const bool opaque = !source.tagPrefix.isEmpty() && !hasUsableVersion(releaseVersion(note.tag, source.tagPrefix));
+        if (source.installedTag.isEmpty() && (!hasUsableVersion(installedVersion) || opaque))
             break;
         if (!isNewerRelease(note.tag, installedVersion, source))
             break;

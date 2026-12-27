@@ -305,6 +305,10 @@ void ZsyncDownloader::onBlocksMatched(const QVector<qint64> &found)
 void ZsyncDownloader::fetchNextRanges()
 {
     while (!m_failed && m_running < kParallelRanges && !m_ranges.isEmpty()) {
+        if (m_canRequest && !m_canRequest()) {
+            fail(QStringLiteral("update superseded"));
+            return;
+        }
         // One range per request: no multipart responses to take apart.
         const auto range = m_ranges.takeFirst();
         const QByteArray header = "bytes=" + QByteArray::number(range.first) + '-' + QByteArray::number(range.second);
