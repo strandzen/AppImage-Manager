@@ -45,6 +45,7 @@ public:
         QString updateInfo;  // embedded update info (the user's source is applied when checking)
         State   state = NotChecked;
         QString newVersion;
+        QString context;
         QString url;
         QString reason;      // why the check failed
         int     progress = 0;
@@ -60,7 +61,7 @@ public:
     void upsert(const Item &item);
     void remove(const QString &path);
     void setState(const QString &path, State state, const QString &newVersion = {}, const QString &url = {},
-                  const QString &reason = {});
+                  const QString &reason = {}, const QString &context = {});
     void setProgress(const QString &path, int progress);
 
     int  updateCount() const;

@@ -35,6 +35,12 @@ struct UpdateSource {
 };
 
 APPIMAGEMANAGER_EXPORT UpdateSource loadUpdateSource(const QString &filePath);
+APPIMAGEMANAGER_EXPORT QString fileIdentity(const QString &filePath);
+APPIMAGEMANAGER_EXPORT bool hasUsableVersion(const QString &version);
+
+// Binds cached results and downloads to the file and source used for the check.
+APPIMAGEMANAGER_EXPORT QString updateContext(const QString &path, const UpdateSource &source);
+
 // Saves source options. Type None clears the override. Changing the
 // source forgets installedTag, since it belonged to the old source.
 APPIMAGEMANAGER_EXPORT void saveUpdateSource(const QString &filePath, const UpdateSource &source);

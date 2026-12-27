@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #include "updatesource.h"
+#include "appimageinfo.h"
+#include <QFile>
+#include <sys/stat.h>
 
 #include <KConfigGroup>
 #include <KLocalizedString>
 #include <KSharedConfig>
 
 #include <QFileInfo>
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QUrl>
 
@@ -15,6 +21,34 @@ static KConfigGroup sourceGroup(const QString &filePath)
     KSharedConfig::Ptr config = KSharedConfig::openConfig(QStringLiteral("appimagemanagerrc"));
     config->reparseConfiguration();
     return config->group(QStringLiteral("UpdateSources")).group(QFileInfo(filePath).fileName());
+}
+
+// A cheap change detector for local Linux files, including same-size replacements.
+// Renames and chmod leave these fields unchanged. This is not a content digest.
+QString fileIdentity(const QString &filePath)
+{
+    struct stat st {};
+    if (::stat(QFile::encodeName(filePath).constData(), &st) != 0 || !S_ISREG(st.st_mode))
+        return {};
+    return QStringLiteral("%1:%2:%3:%4:%5").arg(st.st_dev).arg(st.st_ino).arg(st.st_size)
+        .arg(st.st_mtim.tv_sec).arg(st.st_mtim.tv_nsec);
+}
+
+bool hasUsableVersion(const QString &version)
+{
+    return !QVersionNumber::fromString(normalizeVersion(version)).isNull();
+}
+
+QString updateContext(const QString &path, const UpdateSource &source)
+{
+    const QString identity = fileIdentity(path);
+    if (identity.isEmpty())
+        return {};
+    // Avoid copying source URLs (which may contain credentials) into the state file.
+    const QJsonArray fields{identity, updateSourceTypeName(source.type), source.value,
+                            source.prerelease, source.tagPrefix, source.assetPattern, source.installedTag};
+    const auto data = QJsonDocument(fields).toJson(QJsonDocument::Compact);
+    return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
 }
 
 QString updateSourceTypeName(UpdateSourceType type)

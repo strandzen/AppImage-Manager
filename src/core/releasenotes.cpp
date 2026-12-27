@@ -62,6 +62,27 @@ QString cleanReleaseBody(const QString &markdown)
     return text.trimmed();
 }
 
+bool isNewerRelease(const QString &tag, const QString &metadata, const UpdateSource &source)
+{
+    const QString remote = normalizeVersion(tag);
+    const QString local = normalizeVersion(metadata);
+    const QString installed = normalizeVersion(source.installedTag);
+    if (!source.tagPrefix.isEmpty()) {
+        // Publication order distinguishes opaque builds, including same-day builds.
+        if (!hasUsableVersion(tag))
+            return tag != (source.installedTag.isEmpty() ? metadata : source.installedTag);
+        if (hasUsableVersion(metadata))
+            return isNewerVersion(remote, local);
+    }
+    if (!installed.isEmpty() && installed == remote)
+        return false;
+    if (hasUsableVersion(metadata))
+        return isNewerVersion(remote, local);
+    // Preserve full tag distinctions (rc1, rc2, final) within a numeric version.
+    return !hasUsableVersion(tag) || !hasUsableVersion(source.installedTag)
+        || !isNewerVersion(installed, remote);
+}
+
 QList<ReleaseNote> pickReleaseNotes(const QByteArray &json, const QString &installedVersion,
                                     const UpdateSource &source)
 {
@@ -76,17 +97,13 @@ QList<ReleaseNote> pickReleaseNotes(const QByteArray &json, const QString &insta
                      publishedAt(release),
                      pre });
     }
-    const QString installed = normalizeVersion(installedVersion);
     QList<ReleaseNote> newer;
     for (const ReleaseNote &note : std::as_const(all)) {
-        if (!source.installedTag.isEmpty() && note.tag == source.installedTag)
+        if ((!hasUsableVersion(installedVersion) || (!source.tagPrefix.isEmpty() && !hasUsableVersion(note.tag)))
+            && source.installedTag.isEmpty())
             break;
-        if (!source.tagPrefix.isEmpty()) {
-            if (source.installedTag.isEmpty())
-                break;
-        } else if (installed.isEmpty() || !isNewerVersion(normalizeVersion(note.tag), installed)) {
+        if (!isNewerRelease(note.tag, installedVersion, source))
             break;
-        }
         newer.append(note);
     }
     if (newer.isEmpty() && !all.isEmpty())

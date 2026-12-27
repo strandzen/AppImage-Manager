@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 
 #include "../src/core/releasechecker.h"
+#include "../src/gui/appimageupdate.h"
 #include "../src/core/launchenvironment.h"
 #include "../src/core/previousversion.h"
 #include "../src/core/sandbox.h"
@@ -239,6 +240,76 @@ private Q_SLOTS:
         check(ReleaseChecker::Result::NetworkFailed);
         saveUpdateSource(path, {});
         QVERIFY(!loadUpdateSource(path).filtersReleases());
+    }
+
+    void filteredBuildSelection()
+    {
+        const QString path = QStringLiteral("Tool.AppImage");
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("v");
+        ReleaseNetwork network;
+        auto check = [&](const QJsonArray &files, const QString &tag, ReleaseChecker::Result expected,
+                         const QString &url = {}) {
+            saveUpdateSource(path, source);
+            saveInstalledTag(path, QStringLiteral("v3.0"));
+            network.json = QJsonDocument(QJsonArray{QJsonObject{
+                { QStringLiteral("tag_name"), tag }, { QStringLiteral("assets"), files },
+                { QStringLiteral("published_at"), QStringLiteral("2026-01-01T12:00:00Z") } }}).toJson();
+            ReleaseChecker checker(&network);
+            QSignalSpy spy(&checker, &ReleaseChecker::checkFinished);
+            checker.check(path, {}, QStringLiteral("3.0"));
+            QTRY_COMPARE(spy.size(), 1);
+            QCOMPARE(spy.first().at(0).value<ReleaseChecker::Result>(), expected);
+            QCOMPARE(spy.first().at(2).toString(), url);
+        };
+        check({}, QStringLiteral("v3.0"), ReleaseChecker::Result::Failed);
+        check(assets({"Tool.AppImage"}), QStringLiteral("v2.0"), ReleaseChecker::Result::UpToDate);
+        source.assetPattern = QStringLiteral("Tool*");
+        check(assets({"Tool.AppImage", "Tool-debug.AppImage", "Tool-debug.AppImage.zsync"}),
+              QStringLiteral("v4.0"), ReleaseChecker::Result::Failed);
+        check(assets({"Tool-debug.AppImage.zsync", "Tool.AppImage"}),
+              QStringLiteral("v4.0"), ReleaseChecker::Result::Failed);
+        check(assets({"Tool.AppImage.zsync", "Tool.AppImage"}), QStringLiteral("v4.0"),
+              ReleaseChecker::Result::UpdateAvailable, QStringLiteral("https://x/Tool.AppImage.zsync"));
+        source.assetPattern = QStringLiteral("Tool.AppImage");
+        check(assets({"Tool.AppImage.zsync", "Tool.AppImage"}), QStringLiteral("v4.0"),
+              ReleaseChecker::Result::UpdateAvailable, QStringLiteral("https://x/Tool.AppImage"));
+        source.tagPrefix.clear();
+        source.assetPattern.clear();
+        saveUpdateSource(path, source);
+        QVERIFY(!loadUpdateSource(path).filtersReleases());
+        saveUpdateSource(path, {});
+    }
+
+    void changedWhileQueued()
+    {
+        QTemporaryDir dir;
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("daily.");
+        QList<AppImageUpdateManager::CheckItem> items;
+        for (int i = 0; i < 7; ++i) {
+            const QString path = dir.filePath(QString::number(i) + QStringLiteral(".AppImage"));
+            QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+            saveUpdateSource(path, source);
+            items.append({path, {}, {}, {}, {}});
+        }
+        ReleaseNetwork network;
+        network.json = mixedReleases();
+        AppImageUpdateManager manager(&network);
+        QSignalSpy checked(&manager, &AppImageUpdateManager::itemChecked);
+        QSignalSpy done(&manager, &AppImageUpdateManager::checkFinished);
+        manager.checkForUpdates(items);
+        QCOMPARE(network.requests.size(), 6);
+        saveUpdateSource(items.last().filePath, {});
+        QFile replaced(items.first().filePath);
+        QVERIFY(replaced.open(QIODevice::WriteOnly));
+        replaced.write("replacement");
+        replaced.close();
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(network.requests.size(), 6);
+        QCOMPARE(checked.size(), 5);
+        for (const auto &item : std::as_const(items))
+            saveUpdateSource(item.filePath, {});
     }
 
     void legacyRepoKey()

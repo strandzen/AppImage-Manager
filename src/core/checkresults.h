@@ -9,7 +9,7 @@
 // Results of update checks, shared by the dashboard and the background daemon (separate
 // processes) through the state config (~/.local/state/appimagemanagerstaterc):
 // [Tray] LastCheck, [TrayResults] <AppImage file name> = state, new version, url, version
-// at check, reason. Whoever writes tells the other over D-Bus (daemon ReloadState(),
+// at check, reason, context. Whoever writes tells the other over D-Bus (daemon ReloadState(),
 // dashboard on UpdatesChanged), and both re-read.
 
 // The order matches TrayModel::State and the values QML compares against.
@@ -20,7 +20,14 @@ struct CheckResult {
     QString newVersion;
     QString url;
     QString versionAtCheck; // normalizeVersion() of the file that was checked
-    QString reason;         // why the check failed, for people
+    QString reason;
+    QString context = {}; // source and file at check time, absent in older state files
+
+    bool matches(const QString &current) const
+    {
+        // A legacy URL cannot be attributed to a specific source. Check again first.
+        return context.isEmpty() ? state != UpdateState::UpdateAvailable : context == current;
+    }
 };
 
 // Keyed by file name. Only UpToDate, UpdateAvailable and Failed are stored.

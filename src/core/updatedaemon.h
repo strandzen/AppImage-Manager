@@ -91,7 +91,7 @@ private:
     void applyMetadata(const QString &path, const AppImageInfo &info);
     void runCheck(const QStringList &paths, bool scheduled);
     void onCheckFinished(int updatesFound, int networkFailures);
-    void onDownloadFinished(const QString &path, bool success);
+    void onDownloadFinished(const QString &path, bool success, bool superseded);
     void notifyNewUpdates();
     void saveResults() const;
     bool isOnline() const;
