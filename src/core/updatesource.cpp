@@ -74,9 +74,9 @@ UpdateSourceType updateSourceTypeFromName(const QString &name)
     return UpdateSourceType::None;
 }
 
-UpdateSource loadUpdateSource(const QString &filePath)
+static UpdateSource readSource(const KConfigGroup &group, const QString &filePath)
 {
-    const KConfigGroup group = sourceGroup(filePath);
+    Q_UNUSED(filePath)
     UpdateSource source;
     source.type = updateSourceTypeFromName(group.readEntry("Type", QString()));
     source.value = group.readEntry("Value", QString());
@@ -96,6 +96,28 @@ UpdateSource loadUpdateSource(const QString &filePath)
     }
     source.installedTag = group.readEntry("InstalledTag", QString());
     return source;
+}
+
+UpdateSource loadUpdateSource(const QString &filePath)
+{
+    return readSource(sourceGroup(filePath), filePath);
+}
+
+QHash<QString, QString> currentUpdateContexts(const QStringList &paths)
+{
+    QHash<QString, QString> contexts;
+    if (paths.isEmpty())
+        return contexts;
+    auto config = KSharedConfig::openConfig(QStringLiteral("appimagemanagerrc"));
+    config->reparseConfiguration();
+    const auto sources = config->group(QStringLiteral("UpdateSources"));
+    const auto pins = config->group(QStringLiteral("Pinned"));
+    for (const QString &path : paths) {
+        const QString name = QFileInfo(path).fileName();
+        if (!pins.readEntry(name, false))
+            contexts.insert(path, updateContext(path, readSource(sources.group(name), path)));
+    }
+    return contexts;
 }
 
 void saveUpdateSource(const QString &filePath, const UpdateSource &source)

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2024 AppImage Manager Contributors
 #pragma once
 
-#include <QString>
+#include <QHash>
+#include <QStringList>
 #include "appimagemanager_qml_export.h"
 
 // Per-AppImage update source chosen by the user, overriding (or supplying) the
@@ -38,6 +39,9 @@ struct UpdateSource {
 APPIMAGEMANAGER_EXPORT UpdateSource loadUpdateSource(const QString &filePath);
 APPIMAGEMANAGER_EXPORT QString fileIdentity(const QString &filePath);
 APPIMAGEMANAGER_EXPORT bool hasUsableVersion(const QString &version);
+
+// Batch validation uses one fresh configuration snapshot. Pinned items are omitted.
+QHash<QString, QString> currentUpdateContexts(const QStringList &paths);
 
 // Binds cached results and downloads to the file and source used for the check.
 APPIMAGEMANAGER_EXPORT QString updateContext(const QString &path, const UpdateSource &source);

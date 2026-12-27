@@ -107,6 +107,7 @@ private:
     KDirWatch             *m_dirWatch;
     QString                m_watchedDir;
     QSet<QString>          m_pendingReads;   // changed files, read after a short settle
+    QSet<QString>          m_freshChecks; // rows received but not yet persisted
     QSet<QString>          m_recheck;        // files to check again (changed while an update was pending)
     QThreadPool            m_readerPool;
 

@@ -13,6 +13,7 @@ Kirigami.Dialog {
 
     property int    proxyRow: -1
     property string appName: ""
+    property string filePath: ""
     property string embedded: ""       // the AppImage's own update info
     property string embeddedLabel: ""  // e.g. "GitHub · owner/repo"
     property bool   hasOverride: false
@@ -69,6 +70,7 @@ Kirigami.Dialog {
     function openFor(row, name) {
         const src = proxyModel.updateSource(row)
         proxyRow = row
+        filePath = src.filePath ?? ""
         appName = name
         embedded = src.embedded ?? ""
         embeddedLabel = src.embeddedLabel ?? ""
@@ -85,7 +87,7 @@ Kirigami.Dialog {
 
     function save() {
         const trimmed = repoField.text.trim()
-        const options = { tagPrefix: prefixField.text.trim(), assetPattern: assetField.text.trim(),
+        const options = { filePath: filePath, tagPrefix: prefixField.text.trim(), assetPattern: assetField.text.trim(),
                           releaseOnly: releaseOnlyBox.checked }
         // Unchanged built-in GitHub repo without pre-releases needs no override.
         const unchanged = trimmed === embeddedRepo && !prereleaseBox.checked && forcedType === ""

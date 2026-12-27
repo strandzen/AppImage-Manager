@@ -413,6 +413,59 @@ private Q_SLOTS:
         QVERIFY(isNewerRelease(QStringLiteral("daily.1"), QStringLiteral("2.0"), source));
     }
 
+    void channelVersions()
+    {
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.tagPrefix = QStringLiteral("2026-v");
+        QVERIFY(!isNewerRelease(QStringLiteral("2026-v1.2"), QStringLiteral("2.0"), source));
+        source.tagPrefix = QStringLiteral("desktop-2.");
+        QVERIFY(isNewerRelease(QStringLiteral("desktop-2.1.0"), QStringLiteral("2.0.1"), source));
+        QVERIFY(!isNewerRelease(QStringLiteral("desktop-2.5.1"), QStringLiteral("2.5.1"), source));
+        source.tagPrefix.clear();
+        source.assetPattern = QStringLiteral("Tool.AppImage");
+        QVERIFY(isNewerRelease(QStringLiteral("nightly-42"), QStringLiteral("2.0"), source));
+    }
+
+    void filteredSidecar_data()
+    {
+        QTest::addColumn<QByteArray>("control");
+        QTest::addColumn<int>("requests");
+        QTest::newRow("different build") << (QByteArray("Blocksize: 16\nLength: 16\nURL: Other-arm64.AppImage\n\n")
+                                             + QByteArray(20, 'x')) << 1;
+        QTest::newRow("control retry") << QByteArray("URL: Other-arm64.AppImage\n\n") << 2;
+        QTest::newRow("different release") << QByteArray("URL: ../v1/Tool.AppImage\n\n") << 2;
+        QTest::newRow("same release") << QByteArray("URL: Tool.AppImage\n\n") << 3;
+    }
+
+    void filteredSidecar()
+    {
+        QFETCH(QByteArray, control);
+        QFETCH(int, requests);
+        QTemporaryDir dir;
+        const auto path = dir.filePath(QStringLiteral("Tool.AppImage"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("installed");
+        file.close();
+        auto source = parseUpdateSourceInput(QStringLiteral("o/r"));
+        source.assetPattern = QStringLiteral("Tool.AppImage*");
+        saveUpdateSource(path, source);
+        ReleaseNetwork network;
+        network.json = control;
+        AppImageUpdateManager manager(&network);
+        QSignalSpy done(&manager, &AppImageUpdateManager::downloadFinished);
+        manager.downloadUpdate(path, QStringLiteral("https://x/v2/Tool.AppImage.zsync"), {}, {}, {},
+                               updateContext(path, source));
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!done.first().at(1).toBool()); // even the valid URL serves test control bytes
+        QCOMPARE(network.requests.size(), requests);
+        if (requests == 3)
+            QCOMPARE(network.requests.last(), QUrl(QStringLiteral("https://x/v2/Tool.AppImage")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("installed"));
+        saveUpdateSource(path, {});
+    }
+
     void fallbackAfterEdit_data()
     {
         QTest::addColumn<QByteArray>("control");

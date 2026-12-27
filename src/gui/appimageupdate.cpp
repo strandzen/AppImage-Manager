@@ -242,8 +242,9 @@ void AppImageUpdateManager::finishOneCheck(bool networkFailed)
         m_timeoutTimer.stop();
         // A source can change after its check finishes but before the batch ends.
         int found = 0;
+        const auto contexts = currentUpdateContexts(m_offers.keys());
         for (auto it = m_offers.cbegin(); it != m_offers.cend(); ++it) {
-            if (it.value() == updateContext(it.key(), loadUpdateSource(it.key())) && !isPinned(it.key()))
+            if (!it.value().isEmpty() && it.value() == contexts.value(it.key()))
                 ++found;
         }
         Q_EMIT checkingChanged();
@@ -273,9 +274,12 @@ void AppImageUpdateManager::downloadUpdate(const QString &filePath,
         downloadBinary(filePath, QUrl(url), {}, displayName, appIconId);
         return;
     }
+    m_replaced[filePath].control = QUrl(url);
     // zsync: reuse the blocks the installed file already has, download the rest.
     const QString newFile = filePath + QStringLiteral(".new");
     auto *zsync = new ZsyncDownloader(m_nam, filePath, QUrl(url), newFile, this);
+    if (source.filtersReleases())
+        zsync->requireSiblingTarget();
     zsync->setRequestGuard([this, filePath]() { return downloadCurrent(filePath); });
     connect(zsync, &ZsyncDownloader::progress, this, [this, filePath](int percent) {
         Q_EMIT downloadProgress(filePath, percent);
@@ -354,6 +358,13 @@ void AppImageUpdateManager::downloadBinary(const QString &filePath,
                                            const QString &displayName,
                                            const QString &appIconId)
 {
+    // Both control-file fallback paths must enforce the same selection as delta.
+    const auto &transfer = m_replaced.value(filePath);
+    if (transfer.source.filtersReleases() && !transfer.control.isEmpty()
+        && !ZsyncDownloader::isSiblingTarget(transfer.control, binaryUrl)) {
+        downloadFailed(filePath);
+        return;
+    }
     // Stream the AppImage to <file>.new, verify SHA-1 when known, then swap.
     const QString newFile = filePath + QStringLiteral(".new");
     auto *file = new QFile(newFile, this);

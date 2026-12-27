@@ -75,9 +75,13 @@ bool markReleaseSeen(const QString &fileName, const QString &page)
 {
     // Separate from downloadable updates. The URL includes both repository and tag.
     KConfigGroup seen = stateConfig()->group(QStringLiteral("ReleaseAnnouncements"));
-    if (page.isEmpty() || seen.readEntry(fileName, QString()) == page)
+    // Remember the API window even if a release is withdrawn or replies
+    // arrive out of order. A previously stored single page reads as one entry.
+    auto pages = seen.readEntry(fileName, QStringList());
+    if (page.isEmpty() || pages.contains(page))
         return false;
-    seen.writeEntry(fileName, page);
+    pages.prepend(page);
+    seen.writeEntry(fileName, pages.mid(0, 100));
     seen.sync();
     return true;
 }

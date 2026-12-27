@@ -101,6 +101,11 @@ private Q_SLOTS:
             { QStringLiteral("tagPrefix"), QStringLiteral("dev-") },
             { QStringLiteral("assetPattern"), QStringLiteral("Editor-*.AppImage") },
         };
+        auto moved = options;
+        moved.insert(QStringLiteral("filePath"), m_proxy->updateSource(0).value(QStringLiteral("filePath")));
+        QVERIFY(m_model->setUpdateSource(-1, QStringLiteral("o/r"), {}, true, moved));
+        moved.insert(QStringLiteral("filePath"), QStringLiteral("/removed.AppImage"));
+        QVERIFY(!m_proxy->setUpdateSource(0, {}, {}, false, moved));
         QVERIFY(m_proxy->setUpdateSource(0, QStringLiteral("o/r"), {}, true, options));
         const auto saved = m_proxy->updateSource(0);
         for (auto it = options.begin(); it != options.end(); ++it)

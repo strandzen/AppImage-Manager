@@ -314,7 +314,7 @@ void AppImageListModel::applyStoredResult(Item &item) const
         return;
     }
     const auto it = m_results.constFind(item.info.originalName);
-    if (it != m_results.cend() && it->versionAtCheck == normalizeVersion(item.info.version)
+    if (it != m_results.cend() && it->matchesVersion(normalizeVersion(item.info.version))
         && it->matches(updateContext(item.filePath, source), source.releaseOnly)) {
         item.updateState = int(it->state);
         item.updateVersion = it->newVersion;
@@ -873,6 +873,7 @@ QVariantMap AppImageListModel::updateSource(int row) const
     if (source.type == UpdateSourceType::Forgejo)
         input = QStringLiteral("https://") + source.value;
     return {
+        { QStringLiteral("filePath"), item.filePath },
         { QStringLiteral("input"), input },
         { QStringLiteral("type"), updateSourceTypeName(source.type) },
         { QStringLiteral("prerelease"), source.prerelease },
@@ -1122,6 +1123,9 @@ bool AppImageListModel::restorePrevious(int row)
 bool AppImageListModel::setUpdateSource(int row, const QString &input, const QString &type, bool prerelease,
                                          const QVariantMap &options)
 {
+    // Proxy rows may move while the dialog is open.
+    if (options.contains(QStringLiteral("filePath")))
+        row = findRowByPath(options.value(QStringLiteral("filePath")).toString());
     if (row < 0 || row >= m_items.size()) return false;
     UpdateSource source = parseUpdateSourceInput(input, updateSourceTypeFromName(type));
     if (source.type == UpdateSourceType::None && !input.trimmed().isEmpty())
